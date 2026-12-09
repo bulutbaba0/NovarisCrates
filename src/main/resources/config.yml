@@ -1,5 +1,18 @@
-prefix: "&6&lKASA &8» &7"
-main-menu-title: "&8&lKasalar"
-main-menu-size: 27
-preview-menu-size: 54
-spin-title-prefix: "&8Açılıyor: "
+prefix: "&6&lNOVARIS KASA &8»&7 "
+
+hologram:
+  title-format: "&3&l%name% KASASI"
+  line-2: "&3Açmak İçin &3&nSağ Tıkla!"
+  line-3: "&3İncelemek İçin &3&nSol Tıkla"
+
+messages:
+  no-permission: "&cBu komutu kullanma yetkin yok!"
+  unknown-subcommand: "&eKullanim: &f/kasa <oluştur|sil|edit|kasaver|anahtarver|ödül|önizle|reload>"
+  reloaded: "&aNovariCrates yapilandirmasi ve hologramlar yenilendi!"
+  crate-created: "&a%crate% &7adli kasa olusturuldu!"
+  crate-deleted: "&c%crate% &7adli kasa silindi!"
+  crate-exists: "&cBu isimde bir kasa zaten var: &f%crate%"
+  crate-not-found: "&cBoyle bir kasa bulunamadi: &f%crate%"
+  crate-disabled: "&cBu kasa su an aktif degil."
+  no-rewards: "&cBu kasada henuz odul tanimli degil!"
+  no-key: "&cBu kasayi acmak icin &f%crate% &canahtarina sahip degilsin!"
