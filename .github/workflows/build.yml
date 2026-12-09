@@ -18,8 +18,10 @@ jobs:
           cache: 'maven'
       - name: Build JAR
         run: mvn clean package
+      - name: Check built JAR
+        run: ls -lh target/NovariCrates-*.jar
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: NovariCrates-JAR
-          path: target/NovariCrates-*.jar
+          path: target/NovariCrates-1.0.0.jar
