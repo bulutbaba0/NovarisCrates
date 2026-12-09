@@ -16,10 +16,10 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
-      - name: Build with Maven
+      - name: Build JAR
         run: mvn clean package
-      - name: Upload JAR
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NovariCrates
+          name: NovariCrates-JAR
           path: target/NovariCrates-*.jar
