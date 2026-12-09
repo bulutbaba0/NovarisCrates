@@ -90,7 +90,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         }
 
         getServer().getPluginManager().registerEvents(this, this);
-        getLogger().info("NovariCrates (Tuy Anahtar + Blok Koruma + Hologram) aktif edildi!");
+        getLogger().info("NovariCrates aktif edildi!");
     }
 
     @Override
@@ -243,19 +243,16 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         Location holoLoc = blockLoc.clone().add(0.5, 1.35, 0.5);
         String disp = color(crateDisplayNames.getOrDefault(key, "&6&l" + key.toUpperCase(Locale.ROOT) + " &eKASA"));
 
-        ArmorStand stand = blockLoc.getWorld().spawn(holoLoc, ArmorStand.class, as -> {
+        blockLoc.getWorld().spawn(holoLoc, ArmorStand.class, as -> {
             as.setVisible(false);
             as.setGravity(false);
             as.setMarker(true);
             as.setInvulnerable(true);
             as.setSmall(true);
             as.setCustomNameVisible(true);
-            as.setCustomName(disp + color(" &7(Sag Tikla)"));
+            as.setCustomName(disp + color(" &7(Sol: Icerik | Sag: Ac)"));
             as.getPersistentDataContainer().set(holoCrateKey, PersistentDataType.STRING, key);
         });
-        if (stand.isDead()) {
-            getLogger().warning(key + " kasasi icin hologram olusturulamadi.");
-        }
     }
 
     private void refreshAllHolograms() {
@@ -379,7 +376,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         return stack;
     }
 
-    // Kasa anahtari TUY (Material.FEATHER)
+    // Anahtar esyasi TUY (Material.FEATHER), adinda "tuy" gecmez
     private ItemStack buildKeyItem(String crateName, int amount) {
         String key = crateName.toLowerCase(Locale.ROOT);
         ItemStack stack = new ItemStack(Material.FEATHER, Math.max(1, amount));
@@ -388,7 +385,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             meta.setDisplayName(color("&e&l" + key.toUpperCase(Locale.ROOT) + " &6Anahtari"));
             meta.setLore(Arrays.asList(
                     color("&7" + key.toUpperCase(Locale.ROOT) + " kasasini acmak icin kullanilir"),
-                    color("&8Novaris Craft Tuy Anahtar")
+                    color("&8Novaris Craft Kasa Anahtari")
             ));
             meta.getPersistentDataContainer().set(keyItemKey, PersistentDataType.STRING, key);
             stack.setItemMeta(meta);
@@ -554,7 +551,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
                 "&6Left-Click: &eGezin."));
         inv.setItem(33, makeButton(Material.HONEYCOMB, "&eKasa Bilgisi",
                 "&7Kasa: &f" + key,
-                "&7/kasa kasaver, /kasa anahtarver, /kasa ödülver"));
+                "&7Sol Tik: Icerik | Sag Tik: Ac"));
 
         inv.setItem(46, makeButton(Material.SLIME_BALL, "&aEnabled",
                 "&7By clicking here you will be able",
@@ -638,7 +635,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             return false;
         }
         if (requireKey && !consumeKey(player, key)) {
-            player.sendMessage(msg("no-key", "&cBu kasayi acmak icin &f%crate% &ctuy anahtarina sahip degilsin!").replace("%crate%", key));
+            player.sendMessage(msg("no-key", "&cBu kasayi acmak icin &f%crate% &canahtarina sahip degilsin!").replace("%crate%", key));
             return false;
         }
         ItemStack won = rewards.get(ThreadLocalRandom.current().nextInt(rewards.size())).clone();
@@ -785,7 +782,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
                 }
                 int amount = parseAmount(args, 3, 1);
                 giveItemSafely(target, buildKeyItem(args[2], amount));
-                sender.sendMessage(color("&a" + target.getName() + " &7adli oyuncuya &e" + amount + "x " + args[2] + " &7tuy anahtari verildi."));
+                sender.sendMessage(color("&a" + target.getName() + " &7adli oyuncuya &e" + amount + "x " + args[2] + " &7anahtari verildi."));
                 return true;
             }
             case "ödülver", "odulver" -> {
@@ -993,7 +990,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
                 player.sendMessage(color("&eYeni gorunen isim yaz (veya &fiptal&e):"));
             } else if (slot == 13) {
                 giveItemSafely(player, buildKeyItem(crateId, 1));
-                player.sendMessage(color("&a" + crateId + " &7tuy anahtari verildi."));
+                player.sendMessage(color("&a" + crateId + " &7anahtari verildi."));
             } else if (slot == 15) {
                 if (event.getClick().isRightClick()) {
                     Location loc = crateBlocks.get(crateId);
@@ -1090,12 +1087,19 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         }
     }
 
+    // Kasa bloguna sol tiklayinca / kirinca icerigi goster ve kirmayi engelle
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onBlockBreak(BlockBreakEvent event) {
         String crateId = getCrateAtBlock(event.getBlock().getLocation());
         if (crateId != null) {
             event.setCancelled(true);
-            event.getPlayer().sendMessage(color("&cBu kasa blogu kirilamaz! Duzenlemek icin &f/kasa edit " + crateId + " &ckullan."));
+            Player player = event.getPlayer();
+            if (isDebounced(player)) return;
+            if (player.isSneaking() && player.hasPermission("novaricrates.admin")) {
+                openSingleCrateEditor(player, crateId);
+            } else {
+                openPreviewGui(player, crateId);
+            }
         }
     }
 
@@ -1105,7 +1109,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         Action action = event.getAction();
         Player player = event.getPlayer();
 
-        // Blok baglama modu
+        // Blok baglama modu (sag tik)
         if (action == Action.RIGHT_CLICK_BLOCK && event.getClickedBlock() != null) {
             String attachCrate = awaitingBlockAttach.remove(player.getUniqueId());
             if (attachCrate != null) {
@@ -1117,39 +1121,49 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
                 player.sendMessage(color("&a" + attachCrate + " &7kasasi secilen bloga baglandi ve hologrami olusturuldu!"));
                 return;
             }
+        }
 
-            // Bagli kasa bloguna tiklama
+        // Bagli kasa bloguna tiklama: SOL TIK -> Icerik, SAG TIK -> Kasa Ac
+        if (event.getClickedBlock() != null) {
             String blockCrate = getCrateAtBlock(event.getClickedBlock().getLocation());
             if (blockCrate != null) {
                 event.setCancelled(true);
                 if (isDebounced(player)) return;
-                if (player.isSneaking() && player.hasPermission("novaricrates.admin")) {
-                    openSingleCrateEditor(player, blockCrate);
-                } else {
+                if (action == Action.LEFT_CLICK_BLOCK) {
+                    if (player.isSneaking() && player.hasPermission("novaricrates.admin")) {
+                        openSingleCrateEditor(player, blockCrate);
+                    } else {
+                        openPreviewGui(player, blockCrate);
+                    }
+                } else if (action == Action.RIGHT_CLICK_BLOCK) {
                     openCrate(player, blockCrate, true);
                 }
                 return;
             }
         }
 
-        // Eldeki kasa veya tuy anahtar ile sag tik
-        if (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK) {
-            ItemStack item = event.getItem();
-            String crateId = getCrateIdFromItem(item);
-            if (crateId != null) {
-                event.setCancelled(true);
-                if (isDebounced(player)) return;
-                if (openCrate(player, crateId, true) && item != null && item.getAmount() > 0) {
-                    item.setAmount(item.getAmount() - 1);
-                }
-                return;
+        // Eldeki kasa veya anahtar ile etkilesim
+        ItemStack item = event.getItem();
+        String crateId = getCrateIdFromItem(item);
+        if (crateId != null && (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK)) {
+            event.setCancelled(true);
+            if (isDebounced(player)) return;
+            if (openCrate(player, crateId, true) && item != null && item.getAmount() > 0) {
+                item.setAmount(item.getAmount() - 1);
             }
+            return;
+        }
 
-            String keyId = getKeyIdFromItem(item);
-            if (keyId != null && action == Action.RIGHT_CLICK_AIR) {
+        String keyId = getKeyIdFromItem(item);
+        if (keyId != null) {
+            if (action == Action.LEFT_CLICK_AIR || action == Action.LEFT_CLICK_BLOCK) {
                 event.setCancelled(true);
                 if (isDebounced(player)) return;
                 openPreviewGui(player, keyId);
+            } else if (action == Action.RIGHT_CLICK_AIR) {
+                event.setCancelled(true);
+                if (isDebounced(player)) return;
+                openCrate(player, keyId, true);
             }
         }
     }
