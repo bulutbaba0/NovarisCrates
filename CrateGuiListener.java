@@ -14,11 +14,11 @@ import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.List;
 
-public class CrateGuiListener implements Listener {
+public class CrateListener implements Listener {
 
     private final NovariCratesPlugin plugin;
 
-    public CrateGuiListener(NovariCratesPlugin plugin) {
+    public CrateListener(NovariCratesPlugin plugin) {
         this.plugin = plugin;
     }
 
@@ -26,7 +26,7 @@ public class CrateGuiListener implements Listener {
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
         for (CrateData crate : plugin.getCrateManager().getAllCrates()) {
-            plugin.getHologramHook().updateForPlayer(player, crate);
+            plugin.getHologramManager().updatePlayerLines(player, crate);
         }
     }
 
@@ -34,7 +34,7 @@ public class CrateGuiListener implements Listener {
     public void onClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         String title = event.getView().getTitle();
-        String mainTitle = plugin.color(plugin.getConfig().getString("main-menu-title", "&8&lNovarisCraft &8- &6Kasalar"));
+        String mainTitle = plugin.color(plugin.getConfig().getString("main-menu-title", "&8&lKasalar"));
 
         if (title.equals(mainTitle)) {
             event.setCancelled(true);
@@ -47,7 +47,7 @@ public class CrateGuiListener implements Listener {
                         plugin.getCrateManager().openPreviewMenu(player, crate);
                     } else {
                         player.closeInventory();
-                        startSpin(player, crate);
+                        spinCrate(player, crate);
                     }
                     return;
                 }
@@ -55,28 +55,30 @@ public class CrateGuiListener implements Listener {
             return;
         }
 
-        if (title.startsWith(plugin.color("&8İçerik: ")) || title.startsWith(plugin.color(plugin.getConfig().getString("spin-title-prefix", "&8Açılıyor: &e")))) {
+        String spinPrefix = plugin.color(plugin.getConfig().getString("spin-title-prefix", "&8Açılıyor: "));
+        if (title.startsWith(plugin.color("&8İçerik: ")) || title.startsWith(spinPrefix)) {
             event.setCancelled(true);
         }
     }
 
-    private void startSpin(Player player, CrateData crate) {
+    private void spinCrate(Player player, CrateData crate) {
         List<RewardItem> rewards = crate.getRewards();
         if (rewards.isEmpty()) {
-            player.sendMessage(plugin.getPrefix() + "&cBu kasada ödül tanımlı değil.");
+            player.sendMessage(plugin.getPrefix() + "&cBu kasada ödül yok.");
             return;
         }
         if (!plugin.getCrateManager().consumeKey(player.getUniqueId(), crate.getId())) {
-            player.sendMessage(plugin.getPrefix() + "&cBu kasa için anahtarın yok.");
+            player.sendMessage(plugin.getPrefix() + "&cAnahtarın yok.");
             return;
         }
 
-        RewardItem finalReward = plugin.getCrateManager().rollReward(crate);
-        Inventory spinInv = Bukkit.createInventory(null, 27, plugin.color(plugin.getConfig().getString("spin-title-prefix", "&8Açılıyor: &e") + crate.getDisplayName()));
-        player.openInventory(spinInv);
+        RewardItem won = plugin.getCrateManager().rollReward(crate);
+        String spinPrefix = plugin.color(plugin.getConfig().getString("spin-title-prefix", "&8Açılıyor: "));
+        Inventory inv = Bukkit.createInventory(null, 27, spinPrefix + plugin.color(crate.getDisplayName()));
+        player.openInventory(inv);
 
         new BukkitRunnable() {
-            int ticks = 0;
+            int step = 0;
 
             @Override
             public void run() {
@@ -86,16 +88,16 @@ public class CrateGuiListener implements Listener {
                 }
                 for (int i = 0; i < 27; i++) {
                     if (i != 13) {
-                        spinInv.setItem(i, new ItemStack(Material.GRAY_STAINED_GLASS_PANE));
+                        inv.setItem(i, new ItemStack(Material.GRAY_STAINED_GLASS_PANE));
                     }
                 }
-                if (ticks < 16) {
-                    RewardItem randomShow = rewards.get(ticks % rewards.size());
-                    spinInv.setItem(13, randomShow.buildDisplayItem(plugin));
-                    ticks += 2;
+                if (step < 16) {
+                    RewardItem preview = rewards.get(step % rewards.size());
+                    inv.setItem(13, preview.toMenuItem(plugin));
+                    step += 2;
                 } else {
-                    spinInv.setItem(13, finalReward.buildDisplayItem(plugin));
-                    plugin.getCrateManager().giveReward(player, finalReward);
+                    inv.setItem(13, won.toMenuItem(plugin));
+                    plugin.getCrateManager().giveReward(player, won);
                     cancel();
                 }
             }
