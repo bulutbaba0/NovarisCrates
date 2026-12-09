@@ -5,30 +5,22 @@ crates:
     gui-slot: 11
     hologram-lines:
       - "&6&lVIP KASA"
-      - "&7Anahtar sayın: &e%anahtar%"
-      - "&aSol Tık: &fKasa Aç &8| &eSağ Tık: &fİçerik"
+      - "&7Anahtarın: &e%anahtar%"
+      - "&aSol Tık: &fAç &8| &eSağ Tık: &fİçerik"
     hologram-location: ""
     rewards:
       odul1:
-        name: "&a&lElmas Kılıç"
+        name: "&b&lElmas Kılıç"
         material: DIAMOND_SWORD
         amount: 1
-        chance: 40.0
+        chance: 50.0
         commands: []
       odul2:
-        name: "&6&lVIP Rütbesi (30 Gün)"
-        material: NETHER_STAR
-        amount: 1
-        chance: 15.0
-        commands:
-          - "lp user %player% parent addtemp vip 30d"
-      odul3:
-        name: "&e&l10.000 Para"
+        name: "&e&lAltın Külçesi"
         material: GOLD_INGOT
         amount: 16
-        chance: 45.0
-        commands:
-          - "eco give %player% 10000"
+        chance: 50.0
+        commands: []
 
   efsanevi:
     display-name: "&d&lEFSANEVİ KASA"
@@ -36,27 +28,19 @@ crates:
     gui-slot: 15
     hologram-lines:
       - "&d&lEFSANEVİ KASA"
-      - "&7Anahtar sayın: &e%anahtar%"
-      - "&aSol Tık: &fKasa Aç &8| &eSağ Tık: &fİçerik"
+      - "&7Anahtarın: &e%anahtar%"
+      - "&aSol Tık: &fAç &8| &eSağ Tık: &fİçerik"
     hologram-location: ""
     rewards:
       odul1:
-        name: "&d&lNetherite Set"
+        name: "&d&lNetherite Göğüslük"
         material: NETHERITE_CHESTPLATE
         amount: 1
-        chance: 25.0
+        chance: 40.0
         commands: []
       odul2:
-        name: "&b&lÖzel Anahtar Paketi"
-        material: TRIPWIRE_HOOK
-        amount: 3
-        chance: 35.0
-        commands:
-          - "kasa anahtarver %player% vip 3"
-      odul3:
-        name: "&5&l50.000 Para"
+        name: "&a&lZümrüt Blok"
         material: EMERALD_BLOCK
-        amount: 4
-        chance: 40.0
-        commands:
-          - "eco give %player% 50000"
+        amount: 8
+        chance: 60.0
+        commands: []
