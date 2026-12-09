@@ -61,21 +61,21 @@ public class CrateData {
         return rewards;
     }
 
-    public ItemStack buildMenuIcon(NovariCratesPlugin plugin, int keyCount) {
-        ItemStack item = new ItemStack(guiMaterial, 1);
-        ItemMeta meta = item.getItemMeta();
+    public ItemStack toMenuIcon(NovariCratesPlugin plugin, int keyCount) {
+        ItemStack stack = new ItemStack(guiMaterial, 1);
+        ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             meta.setDisplayName(plugin.color(displayName));
             List<String> lore = new ArrayList<>();
             lore.add("");
             lore.add(plugin.color("&7Anahtarın: &e" + keyCount));
-            lore.add(plugin.color("&7Toplam Ödül: &a" + rewards.size()));
+            lore.add(plugin.color("&7Ödül Sayısı: &a" + rewards.size()));
             lore.add("");
             lore.add(plugin.color("&aSol Tık &8» &fKasayı Aç"));
-            lore.add(plugin.color("&eSağ Tık &8» &fÖdülleri Gör"));
+            lore.add(plugin.color("&eSağ Tık &8» &fİçeriği Gör"));
             meta.setLore(lore);
-            item.setItemMeta(meta);
+            stack.setItemMeta(meta);
         }
-        return item;
+        return stack;
     }
 }
