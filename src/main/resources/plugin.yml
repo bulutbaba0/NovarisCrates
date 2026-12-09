@@ -1,0 +1,11 @@
+name: NovariCrates
+version: 1.0.0
+main: com.novariscraft.crates.NovariCratesPlugin
+api-version: '1.21'
+softdepend: [DecentHolograms]
+author: NovarisCraft
+commands:
+  kasa:
+    description: NovarisCraft Kasa Komutlari
+    usage: /kasa
+    aliases: [kasalar, crate, crates]
