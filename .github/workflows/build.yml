@@ -16,10 +16,17 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
+      - name: Collect Java sources into Maven structure
+        run: |
+          mkdir -p src/main/java/com/novariscraft/crates
+          find . -name "*.java" ! -path "./src/main/java/com/novariscraft/crates/*" ! -path "./target/*" -exec cp -f {} src/main/java/com/novariscraft/crates/ \;
+          ls -la src/main/java/com/novariscraft/crates/
       - name: Build JAR
-        run: mvn clean package
-      - name: Check built JAR
-        run: ls -lh target/NovariCrates-*.jar
+        run: mvn clean compile package
+      - name: Check JAR contents
+        run: |
+          ls -lh target/NovariCrates-*.jar
+          jar tf target/NovariCrates-*.jar
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
