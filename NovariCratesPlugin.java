@@ -2,1058 +2,531 @@ package com.novariscraft.crates;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
-import org.bukkit.Color;
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
-import org.bukkit.Particle;
-import org.bukkit.Sound;
-import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
-import org.bukkit.inventory.ItemFlag;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
-import org.bukkit.scheduler.BukkitTask;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Method;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompleter {
 
-    private static final Pattern HEX_PATTERN = Pattern.compile("&#([A-Fa-f0-9]{6})");
-    private final NamespacedKey keyCrateId = new NamespacedKey(this, "crate_id");
-
     private File cratesFile;
     private FileConfiguration cratesConfig;
-    private File dataFile;
-    private FileConfiguration dataConfig;
+    private NamespacedKey crateItemKey;
+    private NamespacedKey keyItemKey;
 
-    private final Map<String, CrateEntry> crates = new LinkedHashMap<>();
-    private final Map<String, String> blockToCrate = new HashMap<>();
-    private final Map<UUID, String> pendingBindCrate = new HashMap<>();
+    private final Map<String, List<ItemStack>> crateRewards = new LinkedHashMap<>();
+    private final Map<String, Material> crateIcons = new LinkedHashMap<>();
 
-    private HologramBridge hologramBridge;
-    private BukkitTask particleTask;
+    private static final List<String> SUBCOMMANDS = Arrays.asList(
+            "oluştur", "sil", "edit", "kasaver", "anahtarver", "ödülver", "önizle", "reload", "yenile"
+    );
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        loadCratesFile();
-        loadDataFile();
-        loadAllCrates();
+        this.cratesFile = new File(getDataFolder(), "crates.yml");
+        this.crateItemKey = new NamespacedKey(this, "crate_id");
+        this.keyItemKey = new NamespacedKey(this, "key_id");
 
-        this.hologramBridge = new HologramBridge();
-        refreshAllHolograms();
-        startParticleTask();
+        loadCrates();
 
-        getServer().getPluginManager().registerEvents(this, this);
         if (getCommand("kasa") != null) {
             getCommand("kasa").setExecutor(this);
             getCommand("kasa").setTabCompleter(this);
         }
 
-        getLogger().info("NovariCrates aktif edildi! Yuklenen kasa sayisi: " + crates.size());
+        getServer().getPluginManager().registerEvents(this, this);
+        getLogger().info("NovariCrates tek sinif yapisi ile aktif edildi!");
     }
 
     @Override
     public void onDisable() {
-        if (particleTask != null) {
-            particleTask.cancel();
-        }
-        saveDataFile();
-        if (hologramBridge != null) {
-            hologramBridge.removeAll();
-        }
+        saveCrates();
+        getLogger().info("NovariCrates kapatildi.");
     }
 
-    private void loadCratesFile() {
-        if (!getDataFolder().exists()) {
-            getDataFolder().mkdirs();
-        }
-        cratesFile = new File(getDataFolder(), "crates.yml");
+    private String color(String text) {
+        return ChatColor.translateAlternateColorCodes('&', text == null ? "" : text);
+    }
+
+    private String msg(String path) {
+        String prefix = getConfig().getString("prefix", "&6&lNOVARIS KASA &8»&7 ");
+        String raw = getConfig().getString("messages." + path, "&cMesaj bulunamadi: " + path);
+        return color(prefix + raw);
+    }
+
+    private void reloadAll() {
+        reloadConfig();
+        loadCrates();
+    }
+
+    private void loadCrates() {
         if (!cratesFile.exists()) {
             saveResource("crates.yml", false);
         }
         cratesConfig = YamlConfiguration.loadConfiguration(cratesFile);
-    }
+        crateRewards.clear();
+        crateIcons.clear();
 
-    private void saveCratesFile() {
-        if (cratesConfig != null && cratesFile != null) {
-            try {
-                cratesConfig.save(cratesFile);
-            } catch (IOException e) {
-                getLogger().warning("crates.yml kaydedilemedi: " + e.getMessage());
-            }
-        }
-    }
+        ConfigurationSection section = cratesConfig.getConfigurationSection("crates");
+        if (section == null) return;
 
-    private void loadDataFile() {
-        dataFile = new File(getDataFolder(), "data.yml");
-        if (!dataFile.exists()) {
-            try {
-                dataFile.createNewFile();
-            } catch (IOException e) {
-                getLogger().warning("data.yml olusturulamadi: " + e.getMessage());
-            }
-        }
-        dataConfig = YamlConfiguration.loadConfiguration(dataFile);
-    }
+        for (String crateName : section.getKeys(false)) {
+            String key = crateName.toLowerCase(Locale.ROOT);
+            String matName = section.getString(crateName + ".icon", "CHEST");
+            Material icon = Material.matchMaterial(matName);
+            crateIcons.put(key, icon != null ? icon : Material.CHEST);
 
-    private void saveDataFile() {
-        if (dataConfig != null && dataFile != null) {
-            try {
-                dataConfig.save(dataFile);
-            } catch (IOException e) {
-                getLogger().warning("data.yml kaydedilemedi: " + e.getMessage());
-            }
-        }
-    }
-
-    private void reloadPluginAll() {
-        reloadConfig();
-        loadCratesFile();
-        loadDataFile();
-        if (hologramBridge != null) {
-            hologramBridge.removeAll();
-        }
-        loadAllCrates();
-        refreshAllHolograms();
-    }
-
-    private void loadAllCrates() {
-        crates.clear();
-        blockToCrate.clear();
-
-        ConfigurationSection root = cratesConfig.getConfigurationSection("crates");
-        if (root == null) {
-            createDefaultCratesInConfig();
-            root = cratesConfig.getConfigurationSection("crates");
-        }
-        if (root == null) return;
-
-        for (String id : root.getKeys(false)) {
-            ConfigurationSection sec = root.getConfigurationSection(id);
-            if (sec == null) continue;
-
-            String lowerId = id.toLowerCase(Locale.ROOT);
-            String displayName = sec.getString("display-name", "&e" + id.toUpperCase(Locale.ROOT) + " KASASI");
-            Material keyMaterial = parseMaterial(sec.getString("key.material"), Material.TRIPWIRE_HOOK);
-            String keyName = sec.getString("key.name", displayName + " &7Anahtari");
-            List<String> keyLore = sec.getStringList("key.lore");
-            boolean keyGlow = sec.getBoolean("key.glow", true);
-
-            List<String> holoLines = sec.getStringList("hologram.lines");
-            if (holoLines.isEmpty()) {
-                holoLines = Arrays.asList(
-                        displayName,
-                        "&fSag-Tik ile Kasayi Ac",
-                        "&7Sol-Tik ile Kasayi Goruntule"
-                );
-            }
-            double holoOffsetY = sec.getDouble("hologram.y-offset", 1.85);
-
-            String particleType = sec.getString("particle.type", "FLAME");
-            int particleCount = sec.getInt("particle.count", 4);
-
-            List<CrateReward> rewards = new ArrayList<>();
-            ConfigurationSection rewardSec = sec.getConfigurationSection("rewards");
-            if (rewardSec != null) {
-                for (String rKey : rewardSec.getKeys(false)) {
-                    ConfigurationSection r = rewardSec.getConfigurationSection(rKey);
-                    if (r == null) continue;
-
-                    ItemStack storedItem = r.getItemStack("item");
-                    Material rMat = parseMaterial(r.getString("material"), Material.DIAMOND);
-                    int amount = Math.max(1, r.getInt("amount", 1));
-                    double chance = Math.max(0.01, r.getDouble("chance", 10.0));
-                    boolean glow = r.getBoolean("glow", false);
-                    boolean giveItem = r.getBoolean("give-item", storedItem != null);
-                    List<String> lore = r.getStringList("lore");
-                    List<String> commands = r.getStringList("commands");
-
-                    String defaultName = "&f" + rMat.name();
-                    if (storedItem != null) {
-                        rMat = storedItem.getType();
-                        amount = Math.max(1, storedItem.getAmount());
-                        if (storedItem.hasItemMeta() && storedItem.getItemMeta().hasDisplayName()) {
-                            defaultName = storedItem.getItemMeta().getDisplayName();
-                        }
+            List<ItemStack> items = new ArrayList<>();
+            List<?> rawList = section.getList(crateName + ".rewards");
+            if (rawList != null) {
+                for (Object obj : rawList) {
+                    if (obj instanceof ItemStack stack) {
+                        items.add(stack.clone());
                     }
-                    String rName = r.getString("name", defaultName);
-
-                    rewards.add(new CrateReward(rKey, rName, rMat, amount, chance, glow, giveItem, storedItem, lore, commands));
                 }
             }
-
-            Location blockLoc = parseLocation(dataConfig.getString("blocks." + lowerId));
-            Location holoLoc = parseLocation(dataConfig.getString("holograms." + lowerId));
-
-            CrateEntry entry = new CrateEntry(
-                    lowerId, displayName, keyMaterial, keyName, keyLore, keyGlow,
-                    holoLines, holoOffsetY, particleType, particleCount, rewards, blockLoc, holoLoc
-            );
-            crates.put(lowerId, entry);
-
-            if (blockLoc != null) {
-                blockToCrate.put(serializeBlockKey(blockLoc), lowerId);
-            }
+            crateRewards.put(key, items);
         }
     }
 
-    private void addRewardFromHand(Player player, String crateId, double chance) {
-        ItemStack hand = player.getInventory().getItemInMainHand();
-        if (hand == null || hand.getType() == Material.AIR || hand.getAmount() <= 0) {
-            player.sendMessage(colorize("&cOdul olarak eklemek icin elinde bir esya tutmalisin!"));
-            return;
+    private void saveCrates() {
+        if (cratesConfig == null) return;
+        cratesConfig.set("crates", null);
+        for (Map.Entry<String, List<ItemStack>> entry : crateRewards.entrySet()) {
+            String crate = entry.getKey();
+            String base = "crates." + crate;
+            cratesConfig.set(base + ".icon", crateIcons.getOrDefault(crate, Material.CHEST).name());
+            cratesConfig.set(base + ".rewards", entry.getValue());
         }
-
-        String baseRewardsPath = "crates." + crateId + ".rewards";
-        ConfigurationSection sec = cratesConfig.getConfigurationSection(baseRewardsPath);
-        int nextIndex = 1;
-        if (sec != null) {
-            Set<String> keys = sec.getKeys(false);
-            nextIndex = keys.size() + 1;
-            while (keys.contains("odul" + nextIndex)) {
-                nextIndex++;
-            }
-        }
-
-        String rPath = baseRewardsPath + ".odul" + nextIndex;
-        ItemStack clone = hand.clone();
-        String itemTitle = "&f" + clone.getType().name();
-        if (clone.hasItemMeta() && clone.getItemMeta().hasDisplayName()) {
-            itemTitle = clone.getItemMeta().getDisplayName();
-        }
-
-        cratesConfig.set(rPath + ".name", itemTitle);
-        cratesConfig.set(rPath + ".material", clone.getType().name());
-        cratesConfig.set(rPath + ".amount", clone.getAmount());
-        cratesConfig.set(rPath + ".chance", chance);
-        cratesConfig.set(rPath + ".glow", clone.hasItemMeta() && clone.getItemMeta().hasEnchants());
-        cratesConfig.set(rPath + ".give-item", true);
-        cratesConfig.set(rPath + ".item", clone);
-        cratesConfig.set(rPath + ".lore", Arrays.asList("&7Sans: &e%chance%%"));
-        cratesConfig.set(rPath + ".commands", Collections.emptyList());
-
-        saveCratesFile();
-        loadAllCrates();
-
-        player.sendMessage(colorize("&a" + crates.get(crateId).getDisplayName() + " &akabasina &f" + clone.getAmount() + "x " + itemTitle + " &aodulu &e%" + String.format(Locale.US, "%.1f", chance) + " &asansla eklendi!"));
-    }
-
-    private void removeRewardByIndex(Player player, String crateId, int indexOneBased) {
-        String baseRewardsPath = "crates." + crateId + ".rewards";
-        ConfigurationSection sec = cratesConfig.getConfigurationSection(baseRewardsPath);
-        if (sec == null) {
-            player.sendMessage(colorize("&cBu kasada silinecek odul bulunamadi."));
-            return;
-        }
-        List<String> keys = new ArrayList<>(sec.getKeys(false));
-        if (indexOneBased < 1 || indexOneBased > keys.size()) {
-            player.sendMessage(colorize("&cGecersiz odul numarasi! Toplam odul sayisi: &f" + keys.size()));
-            return;
-        }
-        String targetKey = keys.get(indexOneBased - 1);
-        cratesConfig.set(baseRewardsPath + "." + targetKey, null);
-        saveCratesFile();
-        loadAllCrates();
-        player.sendMessage(colorize("&a" + crates.get(crateId).getDisplayName() + " &akabasindan &f#" + indexOneBased + " &anumarali odul silindi."));
-    }
-
-    private void createDefaultCratesInConfig() {
-        addDefaultCrateTemplate("afk", "&#FFB703&lAFK KASASI", Material.GOLD_BLOCK, "FLAME");
-        addDefaultCrateTemplate("nova", "&#00B4D8&lNOVA KASASI", Material.DIAMOND_BLOCK, "END_ROD");
-        addDefaultCrateTemplate("kit", "&#90BE6D&lKIT KASASI", Material.EMERALD_BLOCK, "HAPPY_VILLAGER");
-        addDefaultCrateTemplate("event", "&#F94144&lEVENT KASASI", Material.REDSTONE_BLOCK, "DRAGON_BREATH");
-        addDefaultCrateTemplate("gunluk", "&#E0FBFC&lGUNLUK KASASI", Material.IRON_BLOCK, "CLOUD");
-        saveCratesFile();
-    }
-
-    private void addDefaultCrateTemplate(String id, String title, Material mat, String particle) {
-        String base = "crates." + id;
-        cratesConfig.set(base + ".display-name", title);
-        cratesConfig.set(base + ".key.material", Material.TRIPWIRE_HOOK.name());
-        cratesConfig.set(base + ".key.name", title + " &7Anahtari");
-        cratesConfig.set(base + ".key.lore", Arrays.asList(
-                "&7Bu anahtari kullanarak",
-                title + " &7kutusunu acabilirsin!"
-        ));
-        cratesConfig.set(base + ".key.glow", true);
-        cratesConfig.set(base + ".hologram.y-offset", 1.85);
-        cratesConfig.set(base + ".hologram.lines", Arrays.asList(
-                title,
-                "&fSag-Tik ile Kasayi Ac",
-                "&7Sol-Tik ile Kasayi Goruntule"
-        ));
-        cratesConfig.set(base + ".particle.type", particle);
-        cratesConfig.set(base + ".particle.count", 4);
-
-        String r1 = base + ".rewards.odul1";
-        cratesConfig.set(r1 + ".name", "&bElmas");
-        cratesConfig.set(r1 + ".material", mat.name());
-        cratesConfig.set(r1 + ".amount", 4);
-        cratesConfig.set(r1 + ".chance", 45.0);
-        cratesConfig.set(r1 + ".glow", true);
-        cratesConfig.set(r1 + ".give-item", false);
-        cratesConfig.set(r1 + ".lore", Arrays.asList("&7Sans: &e%chance%%"));
-        cratesConfig.set(r1 + ".commands", Arrays.asList("give %player% diamond 4"));
-
-        String r2 = base + ".rewards.odul2";
-        cratesConfig.set(r2 + ".name", "&#FFD166&lOzel Odul");
-        cratesConfig.set(r2 + ".material", Material.NETHER_STAR.name());
-        cratesConfig.set(r2 + ".amount", 1);
-        cratesConfig.set(r2 + ".chance", 15.0);
-        cratesConfig.set(r2 + ".glow", true);
-        cratesConfig.set(r2 + ".give-item", false);
-        cratesConfig.set(r2 + ".lore", Arrays.asList("&7Sans: &e%chance%%"));
-        cratesConfig.set(r2 + ".commands", Arrays.asList("eco give %player% 5000"));
-    }
-
-    private void refreshAllHolograms() {
-        if (hologramBridge == null || !hologramBridge.isAvailable()) return;
-        for (CrateEntry crate : crates.values()) {
-            Location target = crate.getHoloLocation() != null ? crate.getHoloLocation() :
-                    (crate.getBlockLocation() != null ? crate.getBlockLocation().clone().add(0.5, crate.getHoloOffsetY(), 0.5) : null);
-            if (target != null) {
-                hologramBridge.createOrUpdate("novari_" + crate.getId(), target, crate.getHoloLines());
-            }
+        try {
+            cratesConfig.save(cratesFile);
+        } catch (IOException e) {
+            getLogger().severe("crates.yml kaydedilemedi: " + e.getMessage());
         }
     }
 
-    private void startParticleTask() {
-        if (particleTask != null) {
-            particleTask.cancel();
-        }
-        particleTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
-            for (CrateEntry crate : crates.values()) {
-                Location blockLoc = crate.getBlockLocation();
-                if (blockLoc == null || blockLoc.getWorld() == null) continue;
-                if (!blockLoc.getChunk().isLoaded()) continue;
-
-                Location center = blockLoc.clone().add(0.5, 0.55, 0.5);
-                Particle p = parseParticle(crate.getParticleType());
-                if (p == null) continue;
-
-                double angle = (System.currentTimeMillis() % 3600L) / 3600.0 * Math.PI * 2.0;
-                double rx = Math.cos(angle) * 0.65;
-                double rz = Math.sin(angle) * 0.65;
-                Location ringLoc = center.clone().add(rx, 0.0, rz);
-
-                try {
-                    if (p == Particle.DUST) {
-                        Particle.DustOptions dust = new Particle.DustOptions(Color.fromRGB(255, 180, 30), 1.15f);
-                        blockLoc.getWorld().spawnParticle(p, ringLoc, Math.max(1, crate.getParticleCount()), 0.12, 0.25, 0.12, 0.01, dust);
-                    } else {
-                        blockLoc.getWorld().spawnParticle(p, ringLoc, Math.max(1, crate.getParticleCount()), 0.15, 0.25, 0.15, 0.01);
-                    }
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
-        }, 10L, 6L);
+    private boolean crateExists(String name) {
+        return crateRewards.containsKey(name.toLowerCase(Locale.ROOT));
     }
 
-    public ItemStack buildCrateKey(CrateEntry crate, int amount) {
-        ItemStack item = new ItemStack(crate.getKeyMaterial(), Math.max(1, amount));
-        ItemMeta meta = item.getItemMeta();
+    private boolean createCrate(String name, Material icon) {
+        String key = name.toLowerCase(Locale.ROOT);
+        if (crateRewards.containsKey(key)) return false;
+        crateIcons.put(key, icon == null ? Material.CHEST : icon);
+        crateRewards.put(key, new ArrayList<>());
+        saveCrates();
+        return true;
+    }
+
+    private boolean deleteCrate(String name) {
+        String key = name.toLowerCase(Locale.ROOT);
+        if (!crateRewards.containsKey(key)) return false;
+        crateRewards.remove(key);
+        crateIcons.remove(key);
+        saveCrates();
+        return true;
+    }
+
+    private List<ItemStack> getRewards(String crateName) {
+        return crateRewards.computeIfAbsent(crateName.toLowerCase(Locale.ROOT), k -> new ArrayList<>());
+    }
+
+    private void addRewardItem(String crateName, ItemStack item) {
+        String key = crateName.toLowerCase(Locale.ROOT);
+        if (!crateRewards.containsKey(key) || item == null || item.getType().isAir()) return;
+        crateRewards.get(key).add(item.clone());
+        saveCrates();
+    }
+
+    private ItemStack buildCrateItem(String crateName, int amount) {
+        String key = crateName.toLowerCase(Locale.ROOT);
+        Material icon = crateIcons.getOrDefault(key, Material.CHEST);
+        ItemStack stack = new ItemStack(icon, Math.max(1, amount));
+        ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.setDisplayName(colorize(crate.getKeyName()));
-            List<String> lore = new ArrayList<>();
-            for (String line : crate.getKeyLore()) {
-                lore.add(colorize(line.replace("%crate%", colorize(crate.getDisplayName()))));
-            }
-            meta.setLore(lore);
-            if (crate.isKeyGlow()) {
-                meta.addEnchant(Enchantment.UNBREAKING, 1, true);
-                meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-            }
-            meta.getPersistentDataContainer().set(keyCrateId, PersistentDataType.STRING, crate.getId());
-            item.setItemMeta(meta);
-        }
-        return item;
-    }
-
-    private String getKeyCrateId(ItemStack item) {
-        if (item == null || item.getType() == Material.AIR || !item.hasItemMeta()) return null;
-        return item.getItemMeta().getPersistentDataContainer().get(keyCrateId, PersistentDataType.STRING);
-    }
-
-    private void openPreviewMenu(Player player, CrateEntry crate) {
-        int size = Math.min(54, Math.max(27, ((crate.getRewards().size() / 9) + 2) * 9));
-        String title = colorize("&8" + ChatColor.stripColor(colorize(crate.getDisplayName())) + " &8- Oduller");
-        Inventory inv = Bukkit.createInventory(null, size, title);
-
-        int slot = 0;
-        int idx = 1;
-        for (CrateReward reward : crate.getRewards()) {
-            if (slot >= size - 9) break;
-            ItemStack icon = reward.getStoredItem() != null ? reward.getStoredItem().clone() : new ItemStack(reward.getMaterial(), reward.getAmount());
-            ItemMeta meta = icon.getItemMeta();
-            if (meta != null) {
-                meta.setDisplayName(colorize(reward.getName()));
-                List<String> lore = meta.hasLore() ? new ArrayList<>(meta.getLore()) : new ArrayList<>();
-                for (String line : reward.getLore()) {
-                    lore.add(colorize(line.replace("%chance%", String.format(Locale.US, "%.1f", reward.getChance()))));
-                }
-                if (reward.getLore().isEmpty()) {
-                    lore.add(colorize("&7Sans: &e" + String.format(Locale.US, "%.1f", reward.getChance()) + "%"));
-                }
-                lore.add(colorize("&8No: #" + idx));
-                meta.setLore(lore);
-                if (reward.isGlow()) {
-                    meta.addEnchant(Enchantment.UNBREAKING, 1, true);
-                    meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
-                }
-                icon.setItemMeta(meta);
-            }
-            inv.setItem(slot++, icon);
-            idx++;
-        }
-
-        ItemStack info = new ItemStack(Material.TRIPWIRE_HOOK);
-        ItemMeta infoMeta = info.getItemMeta();
-        if (infoMeta != null) {
-            infoMeta.setDisplayName(colorize(crate.getDisplayName()));
-            infoMeta.setLore(Arrays.asList(
-                    colorize("&7Kasayi acmak icin elinde anahtar"),
-                    colorize("&7ile kasaya &fSag-Tik &7yapmalisin."),
-                    colorize("&7Odul eklemek: &f/kasa oduleykle " + crate.getId() + " <sans>")
+            meta.setDisplayName(color("&6&l" + crateName.toUpperCase(Locale.ROOT) + " &eKasasi"));
+            meta.setLore(Arrays.asList(
+                    color("&7Sag tiklayarak ac veya &f/kasa önizle " + key + " &7ile bak"),
+                    color("&8Novaris Craft Kasa Sistemi")
             ));
-            info.setItemMeta(infoMeta);
+            meta.getPersistentDataContainer().set(crateItemKey, PersistentDataType.STRING, key);
+            stack.setItemMeta(meta);
         }
-        inv.setItem(size - 5, info);
+        return stack;
+    }
 
+    private ItemStack buildKeyItem(String crateName, int amount) {
+        String key = crateName.toLowerCase(Locale.ROOT);
+        ItemStack stack = new ItemStack(Material.TRIPWIRE_HOOK, Math.max(1, amount));
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(color("&e&l" + crateName.toUpperCase(Locale.ROOT) + " &6Anahtari"));
+            meta.setLore(Arrays.asList(
+                    color("&7" + crateName.toUpperCase(Locale.ROOT) + " kasasini acmak icin kullanilir"),
+                    color("&8Novaris Craft Anahtar")
+            ));
+            meta.getPersistentDataContainer().set(keyItemKey, PersistentDataType.STRING, key);
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
+    private String getCrateIdFromItem(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return null;
+        return item.getItemMeta().getPersistentDataContainer().get(crateItemKey, PersistentDataType.STRING);
+    }
+
+    private String getKeyIdFromItem(ItemStack item) {
+        if (item == null || !item.hasItemMeta()) return null;
+        return item.getItemMeta().getPersistentDataContainer().get(keyItemKey, PersistentDataType.STRING);
+    }
+
+    private void openEditGui(Player player, String crateName) {
+        String key = crateName.toLowerCase(Locale.ROOT);
+        Inventory inv = Bukkit.createInventory(null, 54, color("&8Duzenle: &6" + key));
+        List<ItemStack> rewards = getRewards(key);
+        for (int i = 0; i < Math.min(rewards.size(), 54); i++) {
+            inv.setItem(i, rewards.get(i).clone());
+        }
         player.openInventory(inv);
     }
 
-    private void openMainCratesMenu(Player player) {
-        int count = crates.size();
-        int size = Math.min(54, Math.max(27, ((count / 7) + 3) * 9));
-        Inventory inv = Bukkit.createInventory(null, size, colorize("&#FFB703&lNOVARIS KASALARI"));
-
-        int slot = 10;
-        for (CrateEntry crate : crates.values()) {
-            while (slot % 9 == 0 || slot % 9 == 8) {
-                slot++;
+    private void saveEditGui(String crateName, Inventory inv) {
+        String key = crateName.toLowerCase(Locale.ROOT);
+        List<ItemStack> updated = new ArrayList<>();
+        for (ItemStack item : inv.getContents()) {
+            if (item != null && !item.getType().isAir()) {
+                updated.add(item.clone());
             }
-            if (slot >= size - 9) break;
+        }
+        crateRewards.put(key, updated);
+        saveCrates();
+    }
 
-            ItemStack item = new ItemStack(crate.getKeyMaterial(), 1);
-            ItemMeta meta = item.getItemMeta();
-            if (meta != null) {
-                meta.setDisplayName(colorize(crate.getDisplayName()));
-                meta.setLore(Arrays.asList(
-                        colorize("&7Bu kasanin icerigini incelemek"),
-                        colorize("&7icin bu simgeye tikla."),
-                        "",
-                        colorize("&eSol-Tik: &fOdulleri Goruntule")
-                ));
-                if (crate.isKeyGlow()) {
-                    meta.addEnchant(Enchantment.UNBREAKING, 1, true);
-                    meta.addItemFlags(ItemFlag.HIDE_ENCHANTS);
+    private void openPreviewGui(Player player, String crateName) {
+        String key = crateName.toLowerCase(Locale.ROOT);
+        Inventory inv = Bukkit.createInventory(null, 54, color("&8Onizle: &e" + key));
+        List<ItemStack> rewards = getRewards(key);
+        for (int i = 0; i < Math.min(rewards.size(), 54); i++) {
+            inv.setItem(i, rewards.get(i).clone());
+        }
+        player.openInventory(inv);
+    }
+
+    private boolean consumeKey(Player player, String crateName) {
+        String key = crateName.toLowerCase(Locale.ROOT);
+        for (ItemStack stack : player.getInventory().getContents()) {
+            if (stack != null && key.equals(getKeyIdFromItem(stack)) && stack.getAmount() > 0) {
+                stack.setAmount(stack.getAmount() - 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean openCrate(Player player, String crateName, boolean requireKey) {
+        String key = crateName.toLowerCase(Locale.ROOT);
+        if (!crateExists(key)) {
+            player.sendMessage(msg("crate-not-found").replace("%crate%", key));
+            return false;
+        }
+        List<ItemStack> rewards = getRewards(key);
+        if (rewards.isEmpty()) {
+            player.sendMessage(msg("no-rewards"));
+            return false;
+        }
+        if (requireKey && !consumeKey(player, key)) {
+            player.sendMessage(msg("no-key").replace("%crate%", key));
+            return false;
+        }
+        ItemStack won = rewards.get(ThreadLocalRandom.current().nextInt(rewards.size())).clone();
+        giveItemSafely(player, won);
+        player.sendMessage(color(getConfig().getString("prefix", "&6&lNOVARIS KASA &8»&7 ")
+                + "&a" + key + " &7kasasindan &e" + won.getAmount() + "x " + won.getType().name() + " &7kazandin!"));
+        return true;
+    }
+
+    private void giveItemSafely(Player player, ItemStack item) {
+        HashMap<Integer, ItemStack> overflow = player.getInventory().addItem(item);
+        for (ItemStack drop : overflow.values()) {
+            player.getWorld().dropItemNaturally(player.getLocation(), drop);
+        }
+    }
+
+    private int parseAmount(String[] args, int index, int def) {
+        if (args.length <= index) return def;
+        try {
+            return Math.max(1, Integer.parseInt(args[index]));
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    @Override
+    public boolean onCommand(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
+        if (!sender.hasPermission("novaricrates.admin")) {
+            sender.sendMessage(msg("no-permission"));
+            return true;
+        }
+
+        if (args.length == 0) {
+            sender.sendMessage(msg("unknown-subcommand"));
+            return true;
+        }
+
+        String sub = args[0].toLowerCase(Locale.ROOT);
+
+        switch (sub) {
+            case "reload", "yenile" -> {
+                reloadAll();
+                sender.sendMessage(msg("reloaded"));
+                return true;
+            }
+            case "oluştur", "olustur" -> {
+                if (args.length < 2) {
+                    sender.sendMessage(color("&cKullanim: &f/kasa oluştur <kasaAdı> [materyal]"));
+                    return true;
                 }
-                meta.getPersistentDataContainer().set(keyCrateId, PersistentDataType.STRING, crate.getId());
-                item.setItemMeta(meta);
+                String name = args[1];
+                if (crateExists(name)) {
+                    sender.sendMessage(msg("crate-exists").replace("%crate%", name));
+                    return true;
+                }
+                Material icon = Material.CHEST;
+                if (args.length >= 3) {
+                    Material parsed = Material.matchMaterial(args[2].toUpperCase(Locale.ROOT));
+                    if (parsed != null) icon = parsed;
+                }
+                createCrate(name, icon);
+                sender.sendMessage(msg("crate-created").replace("%crate%", name));
+                return true;
             }
-            inv.setItem(slot++, item);
-        }
+            case "sil" -> {
+                if (args.length < 2) {
+                    sender.sendMessage(color("&cKullanim: &f/kasa sil <kasaAdı>"));
+                    return true;
+                }
+                if (!deleteCrate(args[1])) {
+                    sender.sendMessage(msg("crate-not-found").replace("%crate%", args[1]));
+                    return true;
+                }
+                sender.sendMessage(msg("crate-deleted").replace("%crate%", args[1]));
+                return true;
+            }
+            case "edit" -> {
+                if (!(sender instanceof Player player)) {
+                    sender.sendMessage(color("&cBu komut sadece oyuncular icindir."));
+                    return true;
+                }
+                if (args.length < 2) {
+                    sender.sendMessage(color("&cKullanim: &f/kasa edit <kasaAdı>"));
+                    return true;
+                }
+                if (!crateExists(args[1])) {
+                    sender.sendMessage(msg("crate-not-found").replace("%crate%", args[1]));
+                    return true;
+                }
+                openEditGui(player, args[1]);
+                return true;
+            }
+            case "önizle", "onizle" -> {
+                if (!(sender instanceof Player player)) {
+                    sender.sendMessage(color("&cBu komut sadece oyuncular icindir."));
+                    return true;
+                }
+                if (args.length < 2) {
+                    sender.sendMessage(color("&cKullanim: &f/kasa önizle <kasaAdı>"));
+                    return true;
+                }
+                if (!crateExists(args[1])) {
+                    sender.sendMessage(msg("crate-not-found").replace("%crate%", args[1]));
+                    return true;
+                }
+                openPreviewGui(player, args[1]);
+                return true;
+            }
+            case "kasaver" -> {
+                if (args.length < 3) {
+                    sender.sendMessage(color("&cKullanim: &f/kasa kasaver <oyuncu> <kasaAdı> [adet]"));
+                    return true;
+                }
+                Player target = Bukkit.getPlayerExact(args[1]);
+                if (target == null) {
+                    sender.sendMessage(color("&cOyuncu bulunamadi: &f" + args[1]));
+                    return true;
+                }
+                if (!crateExists(args[2])) {
+                    sender.sendMessage(msg("crate-not-found").replace("%crate%", args[2]));
+                    return true;
+                }
+                int amount = parseAmount(args, 3, 1);
+                giveItemSafely(target, buildCrateItem(args[2], amount));
+                sender.sendMessage(color("&a" + target.getName() + " &7adli oyuncuya &e" + amount + "x " + args[2] + " &7kasasi verildi."));
+                return true;
+            }
+            case "anahtarver" -> {
+                if (args.length < 3) {
+                    sender.sendMessage(color("&cKullanim: &f/kasa anahtarver <oyuncu> <kasaAdı> [adet]"));
+                    return true;
+                }
+                Player target = Bukkit.getPlayerExact(args[1]);
+                if (target == null) {
+                    sender.sendMessage(color("&cOyuncu bulunamadi: &f" + args[1]));
+                    return true;
+                }
+                if (!crateExists(args[2])) {
+                    sender.sendMessage(msg("crate-not-found").replace("%crate%", args[2]));
+                    return true;
+                }
+                int amount = parseAmount(args, 3, 1);
+                giveItemSafely(target, buildKeyItem(args[2], amount));
+                sender.sendMessage(color("&a" + target.getName() + " &7adli oyuncuya &e" + amount + "x " + args[2] + " &7anahtari verildi."));
+                return true;
+            }
+            case "ödülver", "odulver" -> {
+                if (args.length >= 3 && args[1].equalsIgnoreCase("ekle")) {
+                    if (!(sender instanceof Player player)) {
+                        sender.sendMessage(color("&cBu komut sadece oyuncular icindir."));
+                        return true;
+                    }
+                    if (!crateExists(args[2])) {
+                        sender.sendMessage(msg("crate-not-found").replace("%crate%", args[2]));
+                        return true;
+                    }
+                    ItemStack hand = player.getInventory().getItemInMainHand();
+                    if (hand.getType().isAir()) {
+                        sender.sendMessage(color("&cElinde kasaya eklenecek bir esya tutmalisin!"));
+                        return true;
+                    }
+                    addRewardItem(args[2], hand);
+                    sender.sendMessage(color("&a" + args[2] + " &7kasasina elindeki esya odul olarak eklendi!"));
+                    return true;
+                }
 
-        player.openInventory(inv);
+                if (args.length < 3) {
+                    sender.sendMessage(color("&cKullanim: &f/kasa ödülver <oyuncu> <kasaAdı> [sıra] &7veya &f/kasa ödülver ekle <kasaAdı>"));
+                    return true;
+                }
+                Player target = Bukkit.getPlayerExact(args[1]);
+                if (target == null) {
+                    sender.sendMessage(color("&cOyuncu bulunamadi: &f" + args[1]));
+                    return true;
+                }
+                if (!crateExists(args[2])) {
+                    sender.sendMessage(msg("crate-not-found").replace("%crate%", args[2]));
+                    return true;
+                }
+                List<ItemStack> rewards = getRewards(args[2]);
+                if (rewards.isEmpty()) {
+                    sender.sendMessage(msg("no-rewards"));
+                    return true;
+                }
+                int idx = parseAmount(args, 3, 1) - 1;
+                if (idx < 0 || idx >= rewards.size()) idx = 0;
+                giveItemSafely(target, rewards.get(idx).clone());
+                sender.sendMessage(color("&a" + target.getName() + " &7adli oyuncuya &e" + args[2] + " &7kasasindan odul verildi."));
+                return true;
+            }
+            default -> {
+                sender.sendMessage(msg("unknown-subcommand"));
+                return true;
+            }
+        }
     }
 
-    private void tryOpenCrate(Player player, CrateEntry crate, Location effectLoc) {
-        if (crate.getRewards().isEmpty()) {
-            player.sendMessage(colorize("&cBu kasada henuz odul tanimli degil! &7(/kasa oduleykle " + crate.getId() + " <sans>)"));
-            return;
+    @Override
+    public @Nullable List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command, @NotNull String label, @NotNull String[] args) {
+        if (args.length == 1) {
+            return SUBCOMMANDS.stream()
+                    .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(args[0].toLowerCase(Locale.ROOT)))
+                    .collect(Collectors.toList());
         }
-
-        ItemStack hand = player.getInventory().getItemInMainHand();
-        String handCrateId = getKeyCrateId(hand);
-        if (handCrateId == null || !handCrateId.equalsIgnoreCase(crate.getId())) {
-            player.sendMessage(colorize("&cBu kasayi acmak icin elinde " + crate.getDisplayName() + " &canahtari olmali!"));
-            player.sendMessage(colorize("&7Odulleri gormek icin &fSol-Tik &7yapabilirsin."));
-            player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-            return;
-        }
-
-        if (hand.getAmount() > 1) {
-            hand.setAmount(hand.getAmount() - 1);
-        } else {
-            player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
-        }
-
-        CrateReward won = rollReward(crate.getRewards());
-        if (won == null) {
-            won = crate.getRewards().get(0);
-        }
-
-        if (won.isGiveItem() && won.getStoredItem() != null) {
-            HashMap<Integer, ItemStack> leftover = player.getInventory().addItem(won.getStoredItem().clone());
-            for (ItemStack extra : leftover.values()) {
-                player.getWorld().dropItemNaturally(player.getLocation(), extra);
+        if (args.length == 2) {
+            String sub = args[0].toLowerCase(Locale.ROOT);
+            if (sub.equals("sil") || sub.equals("edit") || sub.equals("önizle") || sub.equals("onizle")) {
+                return crateRewards.keySet().stream()
+                        .filter(c -> c.startsWith(args[1].toLowerCase(Locale.ROOT)))
+                        .collect(Collectors.toList());
+            }
+            if (sub.equals("kasaver") || sub.equals("anahtarver") || sub.equals("ödülver") || sub.equals("odulver")) {
+                List<String> list = new ArrayList<>();
+                if (sub.equals("ödülver") || sub.equals("odulver")) list.add("ekle");
+                Bukkit.getOnlinePlayers().forEach(p -> list.add(p.getName()));
+                return list.stream()
+                        .filter(s -> s.toLowerCase(Locale.ROOT).startsWith(args[1].toLowerCase(Locale.ROOT)))
+                        .collect(Collectors.toList());
             }
         }
-
-        for (String rawCmd : won.getCommands()) {
-            String cmd = rawCmd.replace("%player%", player.getName())
-                    .replace("%crate%", ChatColor.stripColor(colorize(crate.getDisplayName())));
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
+        if (args.length == 3) {
+            return crateRewards.keySet().stream()
+                    .filter(c -> c.startsWith(args[2].toLowerCase(Locale.ROOT)))
+                    .collect(Collectors.toList());
         }
+        return Collections.emptyList();
+    }
 
-        player.sendMessage(colorize("&a" + ChatColor.stripColor(colorize(crate.getDisplayName())) + " &7acildi! Kazandigin odul: " + won.getName()));
-        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.25f);
-
-        if (effectLoc != null && effectLoc.getWorld() != null) {
-            effectLoc.getWorld().spawnParticle(Particle.TOTEM_OF_UNDYING, effectLoc.clone().add(0.5, 1.0, 0.5), 25, 0.35, 0.45, 0.35, 0.08);
+    @EventHandler
+    public void onInventoryClick(InventoryClickEvent event) {
+        String title = ChatColor.stripColor(event.getView().getTitle());
+        if (title.startsWith("Onizle: ")) {
+            event.setCancelled(true);
         }
     }
 
-    private CrateReward rollReward(List<CrateReward> rewards) {
-        double totalWeight = 0.0;
-        for (CrateReward r : rewards) {
-            totalWeight += Math.max(0.0, r.getChance());
-        }
-        if (totalWeight <= 0.0) {
-            return rewards.get(ThreadLocalRandom.current().nextInt(rewards.size()));
-        }
-        double pick = ThreadLocalRandom.current().nextDouble(totalWeight);
-        double current = 0.0;
-        for (CrateReward r : rewards) {
-            current += Math.max(0.0, r.getChance());
-            if (pick <= current) {
-                return r;
+    @EventHandler
+    public void onInventoryClose(InventoryCloseEvent event) {
+        String title = ChatColor.stripColor(event.getView().getTitle());
+        if (title.startsWith("Duzenle: ")) {
+            String crateName = title.replace("Duzenle: ", "").trim();
+            saveEditGui(crateName, event.getInventory());
+            if (event.getPlayer() instanceof Player player) {
+                player.sendMessage(color("&a" + crateName + " &7kasasinin odulleri kaydedildi!"));
             }
         }
-        return rewards.get(rewards.size() - 1);
     }
 
     @EventHandler
     public void onPlayerInteract(PlayerInteractEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
-        Block clicked = event.getClickedBlock();
-        if (clicked == null) return;
-
-        Player player = event.getPlayer();
-        String pendingId = pendingBindCrate.remove(player.getUniqueId());
-        if (pendingId != null) {
-            event.setCancelled(true);
-            CrateEntry crate = crates.get(pendingId);
-            if (crate == null) return;
-
-            Location loc = clicked.getLocation();
-            String oldKey = serializeBlockKey(crate.getBlockLocation());
-            if (oldKey != null) {
-                blockToCrate.remove(oldKey);
-            }
-            crate.setBlockLocation(loc);
-            blockToCrate.put(serializeBlockKey(loc), crate.getId());
-            dataConfig.set("blocks." + crate.getId(), serializeLocation(loc));
-
-            if (crate.getHoloLocation() == null) {
-                Location holoLoc = loc.clone().add(0.5, crate.getHoloOffsetY(), 0.5);
-                crate.setHoloLocation(holoLoc);
-                dataConfig.set("holograms." + crate.getId(), serializeLocation(holoLoc));
-            }
-            saveDataFile();
-            refreshAllHolograms();
-
-            player.sendMessage(colorize("&a" + crate.getDisplayName() + " &akasa blogu basariyla ayarlandi!"));
-            return;
-        }
-
-        String crateId = blockToCrate.get(serializeBlockKey(clicked.getLocation()));
-        if (crateId == null) return;
-
-        CrateEntry crate = crates.get(crateId);
-        if (crate == null) return;
-
-        event.setCancelled(true);
         Action action = event.getAction();
+        if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
 
-        if (action == Action.LEFT_CLICK_BLOCK) {
-            openPreviewMenu(player, crate);
-        } else if (action == Action.RIGHT_CLICK_BLOCK) {
-            tryOpenCrate(player, crate, clicked.getLocation());
-        }
-    }
-
-    @EventHandler
-    public void onInventoryClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player player)) return;
-        String title = event.getView().getTitle();
-        String plainTitle = ChatColor.stripColor(title);
-        if (plainTitle.equals("NOVARIS KASALARI") || plainTitle.endsWith("- Oduller")) {
+        ItemStack item = event.getItem();
+        String crateId = getCrateIdFromItem(item);
+        if (crateId != null) {
             event.setCancelled(true);
-            ItemStack clicked = event.getCurrentItem();
-            String id = getKeyCrateId(clicked);
-            if (id != null && crates.containsKey(id)) {
-                openPreviewMenu(player, crates.get(id));
-            }
-        }
-    }
-
-    @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!command.getName().equalsIgnoreCase("kasa")) return false;
-
-        if (args.length == 0) {
-            if (!(sender instanceof Player player)) {
-                sender.sendMessage(colorize("&cBu komut sadece oyuncular icindir."));
-                return true;
-            }
-            openMainCratesMenu(player);
-            return true;
-        }
-
-        String sub = args[0].toLowerCase(Locale.ROOT);
-        if (sub.equals("reload")) {
-            if (!sender.hasPermission("novaricrates.admin")) {
-                sender.sendMessage(colorize("&cYetkin yok."));
-                return true;
-            }
-            reloadPluginAll();
-            sender.sendMessage(colorize("&aNovariCrates yapilandirmasi ve hologramlari yenilendi!"));
-            return true;
-        }
-
-        if (sub.equals("odulekle") || sub.equals("addreward")) {
-            if (!(sender instanceof Player player)) {
-                sender.sendMessage(colorize("&cBu komut sadece oyuncular icindir."));
-                return true;
-            }
-            if (!player.hasPermission("novaricrates.admin")) {
-                player.sendMessage(colorize("&cYetkin yok."));
-                return true;
-            }
-            if (args.length < 3) {
-                player.sendMessage(colorize("&eKullanim: /kasa oduleykle <kasa> <sans>"));
-                return true;
-            }
-            String id = args[1].toLowerCase(Locale.ROOT);
-            if (!crates.containsKey(id)) {
-                player.sendMessage(colorize("&cBoyle bir kasa bulunamadi: &f" + id));
-                return true;
-            }
-            double chance;
-            try {
-                chance = Double.parseDouble(args[2].replace(',', '.'));
-            } catch (NumberFormatException e) {
-                player.sendMessage(colorize("&cSans degeri sayi olmali (ornek: 25 veya 12.5)."));
-                return true;
-            }
-            if (chance <= 0) {
-                player.sendMessage(colorize("&cSans degeri 0'dan buyuk olmali."));
-                return true;
-            }
-            addRewardFromHand(player, id, chance);
-            return true;
-        }
-
-        if (sub.equals("odulsil") || sub.equals("removereward")) {
-            if (!(sender instanceof Player player)) {
-                sender.sendMessage(colorize("&cBu komut sadece oyuncular icindir."));
-                return true;
-            }
-            if (!player.hasPermission("novaricrates.admin")) {
-                player.sendMessage(colorize("&cYetkin yok."));
-                return true;
-            }
-            if (args.length < 3) {
-                player.sendMessage(colorize("&eKullanim: /kasa odulsil <kasa> <numara>"));
-                return true;
-            }
-            String id = args[1].toLowerCase(Locale.ROOT);
-            if (!crates.containsKey(id)) {
-                player.sendMessage(colorize("&cBoyle bir kasa bulunamadi: &f" + id));
-                return true;
-            }
-            int idx;
-            try {
-                idx = Integer.parseInt(args[2]);
-            } catch (NumberFormatException e) {
-                player.sendMessage(colorize("&cOdul numarasi tam sayi olmali."));
-                return true;
-            }
-            removeRewardByIndex(player, id, idx);
-            return true;
-        }
-
-        if (sub.equals("blokayarla") || sub.equals("setblock")) {
-            if (!(sender instanceof Player player)) {
-                sender.sendMessage(colorize("&cBu komut sadece oyuncular icindir."));
-                return true;
-            }
-            if (!player.hasPermission("novaricrates.admin")) {
-                player.sendMessage(colorize("&cYetkin yok."));
-                return true;
-            }
-            if (args.length < 2) {
-                player.sendMessage(colorize("&eKullanim: /kasa blokayarla <kasa>"));
-                return true;
-            }
-            String id = args[1].toLowerCase(Locale.ROOT);
-            if (!crates.containsKey(id)) {
-                player.sendMessage(colorize("&cBoyle bir kasa bulunamadi: &f" + id));
-                return true;
-            }
-            pendingBindCrate.put(player.getUniqueId(), id);
-            player.sendMessage(colorize("&eSimdi &f" + crates.get(id).getDisplayName() + " &eicin ayarlamak istedigin bloga tikla!"));
-            return true;
-        }
-
-        if (sub.equals("holo") || sub.equals("hologram")) {
-            if (!(sender instanceof Player player)) {
-                sender.sendMessage(colorize("&cBu komut sadece oyuncular icindir."));
-                return true;
-            }
-            if (!player.hasPermission("novaricrates.admin")) {
-                player.sendMessage(colorize("&cYetkin yok."));
-                return true;
-            }
-            if (args.length < 2) {
-                player.sendMessage(colorize("&eKullanim: /kasa holo <kasa>"));
-                return true;
-            }
-            String id = args[1].toLowerCase(Locale.ROOT);
-            CrateEntry crate = crates.get(id);
-            if (crate == null) {
-                player.sendMessage(colorize("&cBoyle bir kasa bulunamadi: &f" + id));
-                return true;
-            }
-            Location loc = player.getLocation().clone().add(0, 1.4, 0);
-            crate.setHoloLocation(loc);
-            dataConfig.set("holograms." + id, serializeLocation(loc));
-            saveDataFile();
-            refreshAllHolograms();
-            player.sendMessage(colorize("&a" + crate.getDisplayName() + " &ahologram konumu ayarlandi!"));
-            return true;
-        }
-
-        if (sub.equals("anahtarver") || sub.equals("givekey")) {
-            if (!sender.hasPermission("novaricrates.admin")) {
-                sender.sendMessage(colorize("&cYetkin yok."));
-                return true;
-            }
-            if (args.length < 3) {
-                sender.sendMessage(colorize("&eKullanim: /kasa anahtarver <oyuncu> <kasa> [miktar]"));
-                return true;
-            }
-            Player target = Bukkit.getPlayerExact(args[1]);
-            if (target == null) {
-                sender.sendMessage(colorize("&cOyuncu bulunamadi: &f" + args[1]));
-                return true;
-            }
-            String id = args[2].toLowerCase(Locale.ROOT);
-            CrateEntry crate = crates.get(id);
-            if (crate == null) {
-                sender.sendMessage(colorize("&cBoyle bir kasa bulunamadi: &f" + id));
-                return true;
-            }
-            int amount = 1;
-            if (args.length >= 4) {
-                try {
-                    amount = Math.max(1, Integer.parseInt(args[3]));
-                } catch (NumberFormatException ignored) {
+            Player player = event.getPlayer();
+            if (openCrate(player, crateId, true)) {
+                if (item != null && item.getAmount() > 0) {
+                    item.setAmount(item.getAmount() - 1);
                 }
             }
-            ItemStack keyItem = buildCrateKey(crate, amount);
-            HashMap<Integer, ItemStack> leftover = target.getInventory().addItem(keyItem);
-            for (ItemStack extra : leftover.values()) {
-                target.getWorld().dropItemNaturally(target.getLocation(), extra);
-            }
-            sender.sendMessage(colorize("&a" + target.getName() + " &7adli oyuncuya &fx" + amount + " " + crate.getDisplayName() + " &7anahtari verildi."));
-            target.sendMessage(colorize("&aSana &fx" + amount + " " + crate.getDisplayName() + " &aanahtari verildi!"));
-            return true;
-        }
-
-        if (sub.equals("bak") || sub.equals("preview")) {
-            if (!(sender instanceof Player player)) {
-                sender.sendMessage(colorize("&cBu komut sadece oyuncular icindir."));
-                return true;
-            }
-            if (args.length < 2) {
-                player.sendMessage(colorize("&eKullanim: /kasa bak <kasa>"));
-                return true;
-            }
-            CrateEntry crate = crates.get(args[1].toLowerCase(Locale.ROOT));
-            if (crate == null) {
-                player.sendMessage(colorize("&cBoyle bir kasa bulunamadi."));
-                return true;
-            }
-            openPreviewMenu(player, crate);
-            return true;
-        }
-
-        sender.sendMessage(colorize("&eKomutlar: &f/kasa, /kasa bak <kasa>, /kasa oduleykle <kasa> <sans>, /kasa odulsil <kasa> <no>, /kasa blokayarla <kasa>, /kasa holo <kasa>, /kasa anahtarver <oyuncu> <kasa> [miktar], /kasa reload"));
-        return true;
-    }
-
-    @Override
-    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (!command.getName().equalsIgnoreCase("kasa")) return Collections.emptyList();
-        if (args.length == 1) {
-            return filterPrefix(Arrays.asList("bak", "odulekle", "odulsil", "blokayarla", "holo", "anahtarver", "reload"), args[0]);
-        }
-        if (args.length == 2) {
-            String sub = args[0].toLowerCase(Locale.ROOT);
-            if (sub.equals("bak") || sub.equals("odulekle") || sub.equals("odulsil") || sub.equals("blokayarla") || sub.equals("holo")) {
-                return filterPrefix(new ArrayList<>(crates.keySet()), args[1]);
-            }
-            if (sub.equals("anahtarver")) {
-                List<String> names = new ArrayList<>();
-                for (Player p : Bukkit.getOnlinePlayers()) names.add(p.getName());
-                return filterPrefix(names, args[1]);
-            }
-        }
-        if (args.length == 3 && args[0].equalsIgnoreCase("anahtarver")) {
-            return filterPrefix(new ArrayList<>(crates.keySet()), args[2]);
-        }
-        return Collections.emptyList();
-    }
-
-    private List<String> filterPrefix(List<String> list, String prefix) {
-        String lower = prefix.toLowerCase(Locale.ROOT);
-        List<String> out = new ArrayList<>();
-        for (String s : list) {
-            if (s.toLowerCase(Locale.ROOT).startsWith(lower)) out.add(s);
-        }
-        return out;
-    }
-
-    public static String colorize(String text) {
-        if (text == null) return "";
-        Matcher matcher = HEX_PATTERN.matcher(text);
-        StringBuffer buffer = new StringBuffer();
-        while (matcher.find()) {
-            String hex = matcher.group(1);
-            StringBuilder replacement = new StringBuilder("§x");
-            for (char c : hex.toCharArray()) {
-                replacement.append('§').append(c);
-            }
-            matcher.appendReplacement(buffer, replacement.toString());
-        }
-        matcher.appendTail(buffer);
-        return ChatColor.translateAlternateColorCodes('&', buffer.toString());
-    }
-
-    private Material parseMaterial(String name, Material fallback) {
-        if (name == null) return fallback;
-        Material m = Material.matchMaterial(name.toUpperCase(Locale.ROOT));
-        return m != null ? m : fallback;
-    }
-
-    private Particle parseParticle(String name) {
-        if (name == null) return Particle.FLAME;
-        try {
-            return Particle.valueOf(name.toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            return Particle.FLAME;
-        }
-    }
-
-    private String serializeBlockKey(Location loc) {
-        if (loc == null || loc.getWorld() == null) return null;
-        return loc.getWorld().getName() + ":" + loc.getBlockX() + ":" + loc.getBlockY() + ":" + loc.getBlockZ();
-    }
-
-    private String serializeLocation(Location loc) {
-        if (loc == null || loc.getWorld() == null) return null;
-        return loc.getWorld().getName() + ";" + loc.getX() + ";" + loc.getY() + ";" + loc.getZ();
-    }
-
-    private Location parseLocation(String raw) {
-        if (raw == null || raw.isEmpty()) return null;
-        String[] parts = raw.split(";");
-        if (parts.length < 4) return null;
-        var world = Bukkit.getWorld(parts[0]);
-        if (world == null) return null;
-        try {
-            double x = Double.parseDouble(parts[1]);
-            double y = Double.parseDouble(parts[2]);
-            double z = Double.parseDouble(parts[3]);
-            return new Location(world, x, y, z);
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
-    private static class CrateEntry {
-        private final String id;
-        private final String displayName;
-        private final Material keyMaterial;
-        private final String keyName;
-        private final List<String> keyLore;
-        private final boolean keyGlow;
-        private final List<String> holoLines;
-        private final double holoOffsetY;
-        private final String particleType;
-        private final int particleCount;
-        private final List<CrateReward> rewards;
-        private Location blockLocation;
-        private Location holoLocation;
-
-        public CrateEntry(String id, String displayName, Material keyMaterial, String keyName,
-                          List<String> keyLore, boolean keyGlow, List<String> holoLines, double holoOffsetY,
-                          String particleType, int particleCount, List<CrateReward> rewards,
-                          Location blockLocation, Location holoLocation) {
-            this.id = id;
-            this.displayName = displayName;
-            this.keyMaterial = keyMaterial;
-            this.keyName = keyName;
-            this.keyLore = keyLore;
-            this.keyGlow = keyGlow;
-            this.holoLines = holoLines;
-            this.holoOffsetY = holoOffsetY;
-            this.particleType = particleType;
-            this.particleCount = particleCount;
-            this.rewards = rewards;
-            this.blockLocation = blockLocation;
-            this.holoLocation = holoLocation;
-        }
-
-        public String getId() { return id; }
-        public String getDisplayName() { return displayName; }
-        public Material getKeyMaterial() { return keyMaterial; }
-        public String getKeyName() { return keyName; }
-        public List<String> getKeyLore() { return keyLore; }
-        public boolean isKeyGlow() { return keyGlow; }
-        public List<String> getHoloLines() { return holoLines; }
-        public double getHoloOffsetY() { return holoOffsetY; }
-        public String getParticleType() { return particleType; }
-        public int getParticleCount() { return particleCount; }
-        public List<CrateReward> getRewards() { return rewards; }
-        public Location getBlockLocation() { return blockLocation; }
-        public void setBlockLocation(Location blockLocation) { this.blockLocation = blockLocation; }
-        public Location getHoloLocation() { return holoLocation; }
-        public void setHoloLocation(Location holoLocation) { this.holoLocation = holoLocation; }
-    }
-
-    private static class CrateReward {
-        private final String id;
-        private final String name;
-        private final Material material;
-        private final int amount;
-        private final double chance;
-        private final boolean glow;
-        private final boolean giveItem;
-        private final ItemStack storedItem;
-        private final List<String> lore;
-        private final List<String> commands;
-
-        public CrateReward(String id, String name, Material material, int amount, double chance,
-                           boolean glow, boolean giveItem, ItemStack storedItem,
-                           List<String> lore, List<String> commands) {
-            this.id = id;
-            this.name = name;
-            this.material = material;
-            this.amount = amount;
-            this.chance = chance;
-            this.glow = glow;
-            this.giveItem = giveItem;
-            this.storedItem = storedItem;
-            this.lore = lore;
-            this.commands = commands;
-        }
-
-        public String getName() { return name; }
-        public Material getMaterial() { return material; }
-        public int getAmount() { return amount; }
-        public double getChance() { return chance; }
-        public boolean isGlow() { return glow; }
-        public boolean isGiveItem() { return giveItem; }
-        public ItemStack getStoredItem() { return storedItem; }
-        public List<String> getLore() { return lore; }
-        public List<String> getCommands() { return commands; }
-    }
-
-    private static class HologramBridge {
-        private final boolean available;
-        private Object apiInstance;
-        private Method getHologramMethod;
-        private Method removeHologramMethod;
-        private Method createHologramMethod;
-        private Method addLineMethod;
-        private final Map<String, Object> createdHolograms = new HashMap<>();
-
-        public HologramBridge() {
-            boolean ok = false;
-            try {
-                if (Bukkit.getPluginManager().getPlugin("DecentHolograms") != null) {
-                    Class<?> dhApiClass = Class.forName("eu.decentsoftware.holograms.api.DHAPI");
-                    this.getHologramMethod = dhApiClass.getMethod("getHologram", String.class);
-                    this.removeHologramMethod = dhApiClass.getMethod("removeHologram", String.class);
-                    this.createHologramMethod = dhApiClass.getMethod("createHologram", String.class, Location.class);
-                    this.addLineMethod = dhApiClass.getMethod("addHologramLine", Class.forName("eu.decentsoftware.holograms.api.holograms.Hologram"), String.class);
-                    ok = true;
-                }
-            } catch (Throwable ignored) {
-                ok = false;
-            }
-            this.available = ok;
-        }
-
-        public boolean isAvailable() {
-            return available;
-        }
-
-        public void createOrUpdate(String name, Location loc, List<String> lines) {
-            if (!available || loc == null || loc.getWorld() == null) return;
-            try {
-                Object existing = getHologramMethod.invoke(apiInstance, name);
-                if (existing != null) {
-                    removeHologramMethod.invoke(apiInstance, name);
-                }
-                Object holo = createHologramMethod.invoke(apiInstance, name, loc);
-                if (holo != null) {
-                    for (String line : lines) {
-                        addLineMethod.invoke(apiInstance, holo, colorize(line));
-                    }
-                    createdHolograms.put(name, holo);
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-
-        public void removeAll() {
-            if (!available) return;
-            for (String name : new ArrayList<>(createdHolograms.keySet())) {
-                try {
-                    if (getHologramMethod.invoke(apiInstance, name) != null) {
-                        removeHologramMethod.invoke(apiInstance, name);
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-            createdHolograms.clear();
         }
     }
 }
