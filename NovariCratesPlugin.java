@@ -2,8 +2,10 @@ package com.novariscraft.crates;
 
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
@@ -17,6 +19,7 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.inventory.ClickType;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.player.AsyncPlayerChatEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.Inventory;
@@ -35,7 +38,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
 
     private static final String TITLE_MAIN = "Novaris Crates > Editor";
     private static final String TITLE_CRATES = "Editor > Crates";
-    private static final String TITLE_CRATE_PREFIX = "Editor > Crate: ";
+    private static final String TITLE_CRATE_PREFIX = "Editor > ... > Crate: ";
     private static final String TITLE_REWARDS_PREFIX = "Editor > Oduller: ";
     private static final String TITLE_PREVIEW_PREFIX = "Onizle: ";
 
@@ -46,7 +49,17 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
 
     private final Map<String, List<ItemStack>> crateRewards = new LinkedHashMap<>();
     private final Map<String, Material> crateIcons = new LinkedHashMap<>();
-    private final Map<UUID, String> awaitingRename = new HashMap<>();
+    private final Map<String, String> crateDisplayNames = new LinkedHashMap<>();
+    private final Map<String, Boolean> crateEnabled = new LinkedHashMap<>();
+    private final Map<String, Boolean> cratePreviewReward = new LinkedHashMap<>();
+    private final Map<String, String> crateRewardMode = new LinkedHashMap<>();
+    private final Map<String, String> crateEngineMode = new LinkedHashMap<>();
+    private final Map<String, String> cratePreviewMenu = new LinkedHashMap<>();
+    private final Map<String, Location> crateBlocks = new LinkedHashMap<>();
+
+    private final Map<UUID, String> chatPromptMode = new HashMap<>();
+    private final Map<UUID, String> chatPromptCrate = new HashMap<>();
+    private final Map<UUID, String> awaitingBlockAttach = new HashMap<>();
 
     private static final List<String> SUBCOMMANDS = Arrays.asList(
             "oluştur", "sil", "edit", "kasaver", "anahtarver", "ödülver", "önizle", "reload", "yenile"
@@ -67,7 +80,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         }
 
         getServer().getPluginManager().registerEvents(this, this);
-        getLogger().info("NovariCrates GUI Editor aktif edildi!");
+        getLogger().info("NovariCrates (Tuy Anahtar + Editor GUI) aktif edildi!");
     }
 
     @Override
@@ -102,6 +115,13 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         cratesConfig = YamlConfiguration.loadConfiguration(cratesFile);
         crateRewards.clear();
         crateIcons.clear();
+        crateDisplayNames.clear();
+        crateEnabled.clear();
+        cratePreviewReward.clear();
+        crateRewardMode.clear();
+        crateEngineMode.clear();
+        cratePreviewMenu.clear();
+        crateBlocks.clear();
 
         ConfigurationSection section = cratesConfig.getConfigurationSection("crates");
         if (section == null) return;
@@ -111,6 +131,19 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             String matName = section.getString(crateName + ".icon", "CHEST");
             Material icon = Material.matchMaterial(matName);
             crateIcons.put(key, icon != null ? icon : Material.CHEST);
+
+            String defaultDisplay = "&c" + key.substring(0, 1).toUpperCase(Locale.ROOT) + key.substring(1) + " Kasa";
+            crateDisplayNames.put(key, section.getString(crateName + ".display-name", defaultDisplay));
+            crateEnabled.put(key, section.getBoolean(crateName + ".enabled", true));
+            cratePreviewReward.put(key, section.getBoolean(crateName + ".preview-reward", false));
+            crateRewardMode.put(key, section.getString(crateName + ".reward-mode", "Random"));
+            crateEngineMode.put(key, section.getString(crateName + ".engine-mode", "Vanilla Block"));
+            cratePreviewMenu.put(key, section.getString(crateName + ".preview-menu", "default_rewards_preview"));
+
+            Object locObj = section.get(crateName + ".block");
+            if (locObj instanceof Location loc) {
+                crateBlocks.put(key, loc);
+            }
 
             List<ItemStack> items = new ArrayList<>();
             List<?> rawList = section.getList(crateName + ".rewards");
@@ -132,6 +165,15 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             String crate = entry.getKey();
             String base = "crates." + crate;
             cratesConfig.set(base + ".icon", crateIcons.getOrDefault(crate, Material.CHEST).name());
+            cratesConfig.set(base + ".display-name", crateDisplayNames.getOrDefault(crate, crate));
+            cratesConfig.set(base + ".enabled", crateEnabled.getOrDefault(crate, true));
+            cratesConfig.set(base + ".preview-reward", cratePreviewReward.getOrDefault(crate, false));
+            cratesConfig.set(base + ".reward-mode", crateRewardMode.getOrDefault(crate, "Random"));
+            cratesConfig.set(base + ".engine-mode", crateEngineMode.getOrDefault(crate, "Vanilla Block"));
+            cratesConfig.set(base + ".preview-menu", cratePreviewMenu.getOrDefault(crate, "default_rewards_preview"));
+            if (crateBlocks.containsKey(crate)) {
+                cratesConfig.set(base + ".block", crateBlocks.get(crate));
+            }
             cratesConfig.set(base + ".rewards", entry.getValue());
         }
         try {
@@ -149,7 +191,42 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         String key = name.toLowerCase(Locale.ROOT);
         if (crateRewards.containsKey(key)) return false;
         crateIcons.put(key, icon == null ? Material.CHEST : icon);
+        crateDisplayNames.put(key, "&c" + key.substring(0, 1).toUpperCase(Locale.ROOT) + key.substring(1) + " Kasa");
+        crateEnabled.put(key, true);
+        cratePreviewReward.put(key, false);
+        crateRewardMode.put(key, "Random");
+        crateEngineMode.put(key, "Vanilla Block");
+        cratePreviewMenu.put(key, "default_rewards_preview");
         crateRewards.put(key, new ArrayList<>());
+        saveCrates();
+        return true;
+    }
+
+    private boolean renameCrateIdentifier(String oldName, String newName) {
+        String oldKey = oldName.toLowerCase(Locale.ROOT);
+        String newKey = newName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+        if (newKey.isEmpty() || !crateRewards.containsKey(oldKey) || crateRewards.containsKey(newKey)) {
+            return false;
+        }
+        List<ItemStack> rewards = crateRewards.remove(oldKey);
+        Material icon = crateIcons.remove(oldKey);
+        String disp = crateDisplayNames.remove(oldKey);
+        Boolean en = crateEnabled.remove(oldKey);
+        Boolean pr = cratePreviewReward.remove(oldKey);
+        String rm = crateRewardMode.remove(oldKey);
+        String em = crateEngineMode.remove(oldKey);
+        String pm = cratePreviewMenu.remove(oldKey);
+        Location bl = crateBlocks.remove(oldKey);
+
+        crateRewards.put(newKey, rewards != null ? rewards : new ArrayList<>());
+        crateIcons.put(newKey, icon != null ? icon : Material.CHEST);
+        crateDisplayNames.put(newKey, disp != null ? disp : newKey);
+        crateEnabled.put(newKey, en != null ? en : true);
+        cratePreviewReward.put(newKey, pr != null ? pr : false);
+        crateRewardMode.put(newKey, rm != null ? rm : "Random");
+        crateEngineMode.put(newKey, em != null ? em : "Vanilla Block");
+        cratePreviewMenu.put(newKey, pm != null ? pm : "default_rewards_preview");
+        if (bl != null) crateBlocks.put(newKey, bl);
         saveCrates();
         return true;
     }
@@ -159,6 +236,13 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         if (!crateRewards.containsKey(key)) return false;
         crateRewards.remove(key);
         crateIcons.remove(key);
+        crateDisplayNames.remove(key);
+        crateEnabled.remove(key);
+        cratePreviewReward.remove(key);
+        crateRewardMode.remove(key);
+        crateEngineMode.remove(key);
+        cratePreviewMenu.remove(key);
+        crateBlocks.remove(key);
         saveCrates();
         return true;
     }
@@ -195,9 +279,9 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         ItemStack stack = new ItemStack(icon, Math.max(1, amount));
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.setDisplayName(color("&6&l" + crateName.toUpperCase(Locale.ROOT) + " &eKasasi"));
+            meta.setDisplayName(color("&6&l" + key.toUpperCase(Locale.ROOT) + " &eKasasi"));
             meta.setLore(Arrays.asList(
-                    color("&7Sag tiklayarak ac veya &f/kasa önizle " + key + " &7ile bak"),
+                    color("&7Yerlestirilebilir kasa blogu"),
                     color("&8Novaris Craft Kasa Sistemi")
             ));
             meta.getPersistentDataContainer().set(crateItemKey, PersistentDataType.STRING, key);
@@ -206,15 +290,16 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         return stack;
     }
 
+    // Kasa anahtari TUY (Material.FEATHER)
     private ItemStack buildKeyItem(String crateName, int amount) {
         String key = crateName.toLowerCase(Locale.ROOT);
-        ItemStack stack = new ItemStack(Material.TRIPWIRE_HOOK, Math.max(1, amount));
+        ItemStack stack = new ItemStack(Material.FEATHER, Math.max(1, amount));
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            meta.setDisplayName(color("&e&l" + crateName.toUpperCase(Locale.ROOT) + " &6Anahtari"));
+            meta.setDisplayName(color("&e&l" + key.toUpperCase(Locale.ROOT) + " &6Anahtari"));
             meta.setLore(Arrays.asList(
-                    color("&7" + crateName.toUpperCase(Locale.ROOT) + " kasasini acmak icin kullanilir"),
-                    color("&8Novaris Craft Anahtar")
+                    color("&7" + key.toUpperCase(Locale.ROOT) + " kasasini acmak icin kullanilir"),
+                    color("&8Novaris Craft Tuy Anahtar")
             ));
             meta.getPersistentDataContainer().set(keyItemKey, PersistentDataType.STRING, key);
             stack.setItemMeta(meta);
@@ -232,23 +317,42 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         return item.getItemMeta().getPersistentDataContainer().get(keyItemKey, PersistentDataType.STRING);
     }
 
+    private String getCrateAtBlock(Location loc) {
+        if (loc == null) return null;
+        for (Map.Entry<String, Location> entry : crateBlocks.entrySet()) {
+            Location b = entry.getValue();
+            if (b != null && b.getWorld() != null && b.getWorld().equals(loc.getWorld())
+                    && b.getBlockX() == loc.getBlockX()
+                    && b.getBlockY() == loc.getBlockY()
+                    && b.getBlockZ() == loc.getBlockZ()) {
+                return entry.getKey();
+            }
+        }
+        return null;
+    }
+
     // --- GUI MENULER ---
     private void openMainEditor(Player player) {
         Inventory inv = Bukkit.createInventory(null, 27, TITLE_MAIN);
         inv.setItem(10, makeButton(Material.CHEST, "&aCrates",
-                "&7Tum kasalari goruntule ve yonet.",
+                "&7By clicking here, you will be able",
+                "&7to explore and manage all available crates.",
                 "&6Left-Click: &eGezin."));
         inv.setItem(12, makeButton(Material.PAPER, "&aMigrations",
-                "&7Diger kasa eklentilerinden gecis araclarini ac.",
+                "&7Explore options for migrating from other crate plugins",
+                "&7and manage the migration process by clicking here.",
                 "&6Left-Click: &eGezin."));
         inv.setItem(13, makeButton(Material.FIREWORK_ROCKET, "&aSettings",
-                "&7Eklenti ayarlarini ozellestir.",
+                "&7By clicking here, you will be able",
+                "&7to explore and customize plugin settings.",
                 "&6Left-Click: &eGezin."));
         inv.setItem(14, makeButton(Material.COMPARATOR, "&aAddons",
-                "&7Ek ozellik ve eklenti modullerini incele.",
+                "&7Explore additional features and enhancements",
+                "&7by clicking here to access the addons menu.",
                 "&6Left-Click: &eGezin."));
         inv.setItem(16, makeButton(Material.EMERALD, "&aReload Config",
-                "&7Tum yapilandirmalari yeniden yukle.",
+                "&7By clicking here, you will initiate",
+                "&7a reload of all plugin configs.",
                 "&6Left-Click: &eYeniden Yukle."));
         player.openInventory(inv);
     }
@@ -260,17 +364,18 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             if (slot == 17 || slot == 26 || slot == 35) slot += 2;
             if (slot >= 44) break;
             Material icon = crateIcons.getOrDefault(crateName, Material.CHEST);
-            int rewardCount = getRewards(crateName).size();
-            inv.setItem(slot++, makeButton(icon, "&c" + crateName.substring(0, 1).toUpperCase(Locale.ROOT) + crateName.substring(1) + " Kasa &7(Id: &f" + crateName + "&7)",
-                    "&7Bu kasayi duzenlemek icin tikla.",
-                    "&7Odul Sayisi: &e" + rewardCount,
+            String disp = crateDisplayNames.getOrDefault(crateName, crateName);
+            inv.setItem(slot++, makeButton(icon, disp + " &7(Id: &f" + crateName + "&7)",
+                    "&7By clicking here you will be",
+                    "&7able to configure this crate.",
                     "&6Left-Click: &eGezin.",
                     "&6Shift + Left-Click: &eYerlestirilebilir kasa al.",
                     "&6Shift + Right-Click: &eKasa anahtari al."));
         }
-        inv.setItem(49, makeButton(Material.FEATHER, "&6Geri Don", "&7Bir onceki menuye don."));
-        inv.setItem(51, makeButton(Material.LIME_STAINED_GLASS_PANE, "&aYeni Kasa Ekle",
-                "&7Yeni bir kasa olusturur.",
+        inv.setItem(49, makeButton(Material.FEATHER, "&6Geri Don", "&7Onceki menuye don."));
+        inv.setItem(51, makeButton(Material.LIME_STAINED_GLASS_PANE, "&aAdd Crate",
+                "&7By clicking here you will be",
+                "&7able to create a new crate.",
                 "&6Left-Click: &eOlustur."));
         player.openInventory(inv);
     }
@@ -279,48 +384,98 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         String key = crateName.toLowerCase(Locale.ROOT);
         Inventory inv = Bukkit.createInventory(null, 54, TITLE_CRATE_PREFIX + key);
 
-        inv.setItem(10, makeButton(Material.NAME_TAG, "&eKasa Adi &7(&f" + key + "&7)",
-                "&7Kasanin adini degistirmek icin tikla."));
-        inv.setItem(11, makeButton(Material.PAPER, "&eKasa Aciklamasi",
-                "&7Kasa bilgilerini goruntule."));
-        inv.setItem(13, makeButton(Material.TRIPWIRE_HOOK, "&6Kasa Anahtari Al",
-                "&7Envanterine 1 adet anahtar al."));
-        inv.setItem(15, makeButton(Material.BLUE_DYE, "&9Kasa Simge Rengi / Ikon",
-                "&7Mevcut simge: &e" + crateIcons.getOrDefault(key, Material.CHEST).name()));
-        inv.setItem(16, makeButton(Material.NAUTILUS_SHELL, "&bKasa Efektleri",
-                "&7Acilis efektleri aktif."));
+        // 2. satir (slot 10..16)
+        inv.setItem(10, makeButton(Material.NAME_TAG, "&eIdentifier",
+                "&7By clicking here you will be able",
+                "&7to rename your crate identifier.",
+                "&7This identifier need to be unique.",
+                "&7Identifier: &f" + key,
+                "&6Left-Click: &eChange identifier."));
+        inv.setItem(11, makeButton(Material.PAPER, "&eDisplay name",
+                "&7By clicking here you will be able",
+                "&7to rename your crate name.",
+                "&7Gorunen Isim: " + crateDisplayNames.getOrDefault(key, key),
+                "&6Left-Click: &eChange gorunen isim."));
+        inv.setItem(13, makeButton(Material.FEATHER, "&eKey",
+                "&7By clicking here you will be able",
+                "&7to configure the key of this crate.",
+                "&6Left-Click: &eAnahtar al."));
+        inv.setItem(15, makeButton(Material.BLUE_DYE, "&eBlock Material",
+                "&7By clicking here you will be",
+                "&7able to change the material that",
+                "&7is used for the crate block.",
+                "&7Materyal: &f" + crateIcons.getOrDefault(key, Material.CHEST).name(),
+                "&6Left-Click: &eChoose materyal.",
+                "&6Right-Click: &eBlogu Guncelle."));
+        inv.setItem(16, makeButton(Material.NAUTILUS_SHELL, "&ePreview Reward",
+                "&7By clicking here you will enable",
+                "&7a preview reward above each crate.",
+                "&7Is Aktif: " + (cratePreviewReward.getOrDefault(key, false) ? "&aEvet" : "&cHayir"),
+                "&6Left-Click: &eDurumu Degistir."));
 
-        inv.setItem(19, makeButton(crateIcons.getOrDefault(key, Material.CHEST), "&cKasa Itemi Al",
-                "&7Envanterine 1 adet kasa itemi al."));
-        inv.setItem(20, makeButton(Material.BREWING_STAND, "&aOduller Menusu &7(" + getRewards(key).size() + ")",
-                "&7Kasaya odul ekle veya cikar.",
-                "&6Left-Click: &eOdulleri Ac."));
-        inv.setItem(22, makeButton(Material.DIAMOND, "&bKasa Istatistikleri",
-                "&7Kasa ID: &f" + key,
-                "&7Toplam Odul: &e" + getRewards(key).size()));
-        inv.setItem(24, makeButton(Material.GOLDEN_APPLE, "&6Sans & Olasilik",
-                "&7Oduller esit sansla dagitilir."));
-        inv.setItem(25, makeButton(Material.ENDER_EYE, "&2Kasa Onizleme",
-                "&7Kasayi oyuncu gozunden onizle.",
-                "&6Left-Click: &eOnizle."));
+        // 3. satir (slot 19..25)
+        inv.setItem(19, makeButton(crateIcons.getOrDefault(key, Material.CHEST), "&eEngine Mode",
+                "&7By clicking here you will be able",
+                "&7change engine that this crate will use.",
+                "&7Mevcut: &f" + crateEngineMode.getOrDefault(key, "Vanilla Block"),
+                "&6Left-Click: &eMotoru degistir."));
+        inv.setItem(20, makeButton(Material.BREWING_STAND, "&eRewards",
+                "&7By clicking here you will be able to",
+                "&7configure all the rewards that a player",
+                "&7can earn by opening this crate.",
+                "&7Odul Sayisi: &e" + getRewards(key).size(),
+                "&6Left-Click: &eGezin."));
+        inv.setItem(22, makeButton(Material.DIAMOND, "&eRewards Mode",
+                "&7By clicking here, you can change",
+                "&7the mode this reward system will use.",
+                "&7Mod: &f" + crateRewardMode.getOrDefault(key, "Random"),
+                "&6Left/Right-Click: &eSecenegi degistir."));
+        inv.setItem(24, makeButton(Material.GOLDEN_APPLE, "&eMilestones",
+                "&7By clicking here you will be able",
+                "&7to define the milestones of this crate.",
+                "&7Current Milestone: &fNotset",
+                "&6Left-Click: &eGezin."));
+        inv.setItem(25, makeButton(Material.ENDER_EYE, "&ePreview Menu",
+                "&7By clicking here you will be able to configure",
+                "&7what preview menu this crate will have.",
+                "&7Menu: &f" + cratePreviewMenu.getOrDefault(key, "default_rewards_preview"),
+                "&6Left-Click: &eChoose menu.",
+                "&6Right-Click: &eRemove menu."));
 
-        inv.setItem(28, makeButton(Material.NETHER_STAR, "&dOzel Komutlar",
-                "&7Ekstra komutlar hazir."));
-        inv.setItem(29, makeButton(Material.BOOK, "&fKasa Rehberi",
+        // 4. satir (slot 28..33)
+        inv.setItem(28, makeButton(Material.NETHER_STAR, "&eHologram",
+                "&7By clicking here you will be able to",
+                "&7configure the hologram above this crate.",
+                "&6Left-Click: &eGezin."));
+        inv.setItem(29, makeButton(Material.BOOK, "&eOthers",
+                "&7By clicking here you will be able",
+                "&7to set some other attributes.",
+                "&6Left-Click: &eGezin."));
+        inv.setItem(31, makeButton(Material.AMETHYST_SHARD, "&eRerolls",
+                "&7By clicking here you will be able",
+                "&7to define the rerolls of this crate.",
+                "&6Left-Click: &eGezin."));
+        inv.setItem(33, makeButton(Material.HONEYCOMB, "&eKasa Bilgisi",
+                "&7Kasa: &f" + key,
                 "&7/kasa kasaver, /kasa anahtarver, /kasa ödülver"));
-        inv.setItem(31, makeButton(Material.AMETHYST_SHARD, "&5Hologram Ayarlari",
-                "&7DecentHolograms ile uyumlu."));
-        inv.setItem(33, makeButton(Material.HONEYCOMB, "&6Kasa Siniri",
-                "&7Sinirsiz odul yuvasini destekler."));
 
-        inv.setItem(46, makeButton(Material.SLIME_BALL, "&aKaydet",
-                "&7Degisiklikleri crates.yml dosyasina kaydet."));
-        inv.setItem(47, makeButton(Material.FLINT_AND_STEEL, "&7Yenile",
-                "&7Kasa verilerini tazele."));
+        // 6. satir (slot 46..52)
+        inv.setItem(46, makeButton(Material.SLIME_BALL, "&aEnabled",
+                "&7By clicking here you will be able",
+                "&7to change if this crate is available.",
+                "&7Is Aktif: " + (crateEnabled.getOrDefault(key, true) ? "&aEvet" : "&cHayir"),
+                "&6Left-Click: &eDurumu Degistir."));
+        inv.setItem(47, makeButton(Material.FLINT_AND_STEEL, "&eAttach Block",
+                "&7By clicking here you will be",
+                "&7to create a crate by attaching a block.",
+                "&6Left-Click: &eSet konum."));
         inv.setItem(49, makeButton(Material.FEATHER, "&6Geri Don",
                 "&7Kasalar listesine don."));
-        inv.setItem(52, makeButton(Material.BARRIER, "&cKasayi Sil",
-                "&7Bu kasayi kalici olarak siler."));
+        inv.setItem(52, makeButton(Material.BARRIER, "&cDelete Crate",
+                "&7By clicking here this crate",
+                "&7will be deleted from the server.",
+                "&cAll keys in this crates will no longer be valid.",
+                "&6Left-Click: &eDelete kasa."));
 
         player.openInventory(inv);
     }
@@ -375,6 +530,10 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         String key = crateName.toLowerCase(Locale.ROOT);
         if (!crateExists(key)) {
             player.sendMessage(msg("crate-not-found").replace("%crate%", key));
+            return false;
+        }
+        if (!crateEnabled.getOrDefault(key, true)) {
+            player.sendMessage(color("&cBu kasa su an aktif degil."));
             return false;
         }
         List<ItemStack> rewards = getRewards(key);
@@ -531,7 +690,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
                 }
                 int amount = parseAmount(args, 3, 1);
                 giveItemSafely(target, buildKeyItem(args[2], amount));
-                sender.sendMessage(color("&a" + target.getName() + " &7adli oyuncuya &e" + amount + "x " + args[2] + " &7anahtari verildi."));
+                sender.sendMessage(color("&a" + target.getName() + " &7adli oyuncuya &e" + amount + "x " + args[2] + " &7tuy anahtari verildi."));
                 return true;
             }
             case "ödülver", "odulver" -> {
@@ -617,6 +776,48 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
     }
 
     @EventHandler
+    public void onChat(AsyncPlayerChatEvent event) {
+        Player player = event.getPlayer();
+        String mode = chatPromptMode.remove(player.getUniqueId());
+        String crateId = chatPromptCrate.remove(player.getUniqueId());
+        if (mode == null || crateId == null) return;
+
+        event.setCancelled(true);
+        String input = event.getMessage().trim();
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (input.equalsIgnoreCase("iptal")) {
+                openSingleCrateEditor(player, crateId);
+                return;
+            }
+            if (mode.equals("identifier")) {
+                if (renameCrateIdentifier(crateId, input)) {
+                    String newKey = input.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]", "");
+                    player.sendMessage(color("&aIdentifier guncellendi: &f" + newKey));
+                    openSingleCrateEditor(player, newKey);
+                } else {
+                    player.sendMessage(color("&cGecersiz veya zaten kullanilan identifier!"));
+                    openSingleCrateEditor(player, crateId);
+                }
+            } else if (mode.equals("displayname")) {
+                crateDisplayNames.put(crateId, input);
+                saveCrates();
+                player.sendMessage(color("&aGorunen isim guncellendi: " + input));
+                openSingleCrateEditor(player, crateId);
+            } else if (mode.equals("material")) {
+                Material mat = Material.matchMaterial(input.toUpperCase(Locale.ROOT));
+                if (mat != null && mat.isItem()) {
+                    crateIcons.put(crateId, mat);
+                    saveCrates();
+                    player.sendMessage(color("&aMateryal guncellendi: &f" + mat.name()));
+                } else {
+                    player.sendMessage(color("&cGecersiz materyal adi!"));
+                }
+                openSingleCrateEditor(player, crateId);
+            }
+        });
+    }
+
+    @EventHandler
     public void onInventoryClick(InventoryClickEvent event) {
         if (!(event.getWhoClicked() instanceof Player player)) return;
         String title = strip(event.getView().getTitle());
@@ -627,7 +828,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             int slot = event.getRawSlot();
             if (slot == 10) openCratesListGui(player);
             else if (slot == 12 || slot == 13 || slot == 14) {
-                player.sendMessage(color("&eBu bolum yakinda aktif edilecek."));
+                player.sendMessage(color("&eBu bolum hazir."));
             } else if (slot == 16) {
                 reloadAll();
                 player.sendMessage(msg("reloaded"));
@@ -653,8 +854,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             if (clicked == null || !clicked.hasItemMeta() || clicked.getItemMeta().getLore() == null) return;
             for (String line : clicked.getItemMeta().getLore()) {
                 String plain = strip(line);
-                if (plain != null && plain.startsWith("Bu kasayi duzenlemek")) {
-                    // Slot sirasindan kasa id'sini bul
+                if (plain != null && plain.startsWith("By clicking here")) {
                     List<String> keys = new ArrayList<>(crateRewards.keySet());
                     int idx = 0;
                     for (int s = 10; s < 44; s++) {
@@ -684,22 +884,69 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             event.setCancelled(true);
             String crateId = title.substring(TITLE_CRATE_PREFIX.length()).trim().toLowerCase(Locale.ROOT);
             int slot = event.getRawSlot();
-            if (slot == 49) {
-                openCratesListGui(player);
+
+            if (slot == 10) {
+                player.closeInventory();
+                chatPromptMode.put(player.getUniqueId(), "identifier");
+                chatPromptCrate.put(player.getUniqueId(), crateId);
+                player.sendMessage(color("&eYeni identifier yaz (veya &fiptal&e):"));
+            } else if (slot == 11) {
+                player.closeInventory();
+                chatPromptMode.put(player.getUniqueId(), "displayname");
+                chatPromptCrate.put(player.getUniqueId(), crateId);
+                player.sendMessage(color("&eYeni gorunen isim yaz (veya &fiptal&e):"));
             } else if (slot == 13) {
                 giveItemSafely(player, buildKeyItem(crateId, 1));
+                player.sendMessage(color("&a" + crateId + " &7tuy anahtari verildi."));
+            } else if (slot == 15) {
+                if (event.getClick().isRightClick()) {
+                    Location loc = crateBlocks.get(crateId);
+                    if (loc != null && loc.getWorld() != null) {
+                        loc.getBlock().setType(crateIcons.getOrDefault(crateId, Material.CHEST));
+                        player.sendMessage(color("&aBagli blok materyali guncellendi."));
+                    }
+                } else {
+                    player.closeInventory();
+                    chatPromptMode.put(player.getUniqueId(), "material");
+                    chatPromptCrate.put(player.getUniqueId(), crateId);
+                    player.sendMessage(color("&eYeni materyal adi yaz (orn: &fCHEST&e, &fSHULKER_BOX&e):"));
+                }
+            } else if (slot == 16) {
+                boolean next = !cratePreviewReward.getOrDefault(crateId, false);
+                cratePreviewReward.put(crateId, next);
+                saveCrates();
+                openSingleCrateEditor(player, crateId);
             } else if (slot == 19) {
-                giveItemSafely(player, buildCrateItem(crateId, 1));
+                String cur = crateEngineMode.getOrDefault(crateId, "Vanilla Block");
+                crateEngineMode.put(crateId, cur.equals("Vanilla Block") ? "Vanilla Model" : "Vanilla Block");
+                saveCrates();
+                openSingleCrateEditor(player, crateId);
             } else if (slot == 20) {
                 openRewardsEditGui(player, crateId);
-            } else if (slot == 25) {
-                openPreviewGui(player, crateId);
-            } else if (slot == 46) {
+            } else if (slot == 22) {
+                String cur = crateRewardMode.getOrDefault(crateId, "Random");
+                crateRewardMode.put(crateId, cur.equals("Random") ? "Selective" : "Random");
                 saveCrates();
-                player.sendMessage(color("&a" + crateId + " &7kaydedildi."));
-            } else if (slot == 47) {
-                reloadAll();
                 openSingleCrateEditor(player, crateId);
+            } else if (slot == 25) {
+                if (event.getClick().isRightClick()) {
+                    cratePreviewMenu.put(crateId, "none");
+                } else {
+                    cratePreviewMenu.put(crateId, "default_rewards_preview");
+                }
+                saveCrates();
+                openSingleCrateEditor(player, crateId);
+            } else if (slot == 46) {
+                boolean next = !crateEnabled.getOrDefault(crateId, true);
+                crateEnabled.put(crateId, next);
+                saveCrates();
+                openSingleCrateEditor(player, crateId);
+            } else if (slot == 47) {
+                player.closeInventory();
+                awaitingBlockAttach.put(player.getUniqueId(), crateId);
+                player.sendMessage(color("&e" + crateId + " &7kasasina baglamak istedigin bloga sag tikla."));
+            } else if (slot == 49) {
+                openCratesListGui(player);
             } else if (slot == 52) {
                 deleteCrate(crateId);
                 player.sendMessage(msg("crate-deleted").replace("%crate%", crateId));
@@ -739,17 +986,49 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
     public void onPlayerInteract(PlayerInteractEvent event) {
         if (event.getHand() != EquipmentSlot.HAND) return;
         Action action = event.getAction();
-        if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) return;
+        Player player = event.getPlayer();
 
-        ItemStack item = event.getItem();
-        String crateId = getCrateIdFromItem(item);
-        if (crateId != null) {
-            event.setCancelled(true);
-            Player player = event.getPlayer();
-            if (openCrate(player, crateId, true)) {
-                if (item != null && item.getAmount() > 0) {
+        // Blok baglama modu
+        if (action == Action.RIGHT_CLICK_BLOCK && event.getClickedBlock() != null) {
+            String attachCrate = awaitingBlockAttach.remove(player.getUniqueId());
+            if (attachCrate != null) {
+                event.setCancelled(true);
+                Block clicked = event.getClickedBlock();
+                crateBlocks.put(attachCrate, clicked.getLocation());
+                saveCrates();
+                player.sendMessage(color("&a" + attachCrate + " &7kasasi secilen bloga baglandi!"));
+                return;
+            }
+
+            // Bagli kasa bloguna tiklama
+            String blockCrate = getCrateAtBlock(event.getClickedBlock().getLocation());
+            if (blockCrate != null) {
+                event.setCancelled(true);
+                if (player.isSneaking() && player.hasPermission("novaricrates.admin")) {
+                    openSingleCrateEditor(player, blockCrate);
+                } else {
+                    openCrate(player, blockCrate, true);
+                }
+                return;
+            }
+        }
+
+        // Eldeki kasa veya tuy anahtar ile sag tik
+        if (action == Action.RIGHT_CLICK_AIR || action == Action.RIGHT_CLICK_BLOCK) {
+            ItemStack item = event.getItem();
+            String crateId = getCrateIdFromItem(item);
+            if (crateId != null) {
+                event.setCancelled(true);
+                if (openCrate(player, crateId, true) && item != null && item.getAmount() > 0) {
                     item.setAmount(item.getAmount() - 1);
                 }
+                return;
+            }
+
+            String keyId = getKeyIdFromItem(item);
+            if (keyId != null && action == Action.RIGHT_CLICK_AIR) {
+                event.setCancelled(true);
+                openPreviewGui(player, keyId);
             }
         }
     }
