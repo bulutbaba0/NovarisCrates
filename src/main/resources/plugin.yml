@@ -6,6 +6,6 @@ softdepend: [DecentHolograms]
 author: NovarisCraft
 commands:
   kasa:
-    description: NovarisCraft Kasa Komutlari
+    description: Kasa komutlari
     usage: /kasa
     aliases: [kasalar, crate, crates]
