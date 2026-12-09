@@ -32,7 +32,7 @@ public class CrateManager {
     }
 
     public void loadAll() {
-        plugin.getHologramHook().removeAll();
+        plugin.getHologramManager().removeAll();
         crates.clear();
         playerKeys.clear();
 
@@ -58,9 +58,8 @@ public class CrateManager {
 
     private void loadKeys() {
         ConfigurationSection playersSec = keysConfig.getConfigurationSection("players");
-        if (playersSec == null) {
-            return;
-        }
+        if (playersSec == null) return;
+
         for (String uuidStr : playersSec.getKeys(false)) {
             try {
                 UUID uuid = UUID.fromString(uuidStr);
@@ -78,14 +77,12 @@ public class CrateManager {
     }
 
     public void saveKeys() {
-        if (keysConfig == null || keysFile == null) {
-            return;
-        }
+        if (keysConfig == null || keysFile == null) return;
         keysConfig.set("players", null);
         for (Map.Entry<UUID, Map<String, Integer>> entry : playerKeys.entrySet()) {
-            String path = "players." + entry.getKey();
+            String base = "players." + entry.getKey();
             for (Map.Entry<String, Integer> cEntry : entry.getValue().entrySet()) {
-                keysConfig.set(path + "." + cEntry.getKey(), Math.max(0, cEntry.getValue()));
+                keysConfig.set(base + "." + cEntry.getKey(), Math.max(0, cEntry.getValue()));
             }
         }
         try {
@@ -97,9 +94,8 @@ public class CrateManager {
 
     private void loadCrates() {
         ConfigurationSection cratesSec = cratesConfig.getConfigurationSection("crates");
-        if (cratesSec == null) {
-            return;
-        }
+        if (cratesSec == null) return;
+
         for (String id : cratesSec.getKeys(false)) {
             ConfigurationSection sec = cratesSec.getConfigurationSection(id);
             if (sec == null) continue;
@@ -130,12 +126,12 @@ public class CrateManager {
             CrateData data = new CrateData(id, displayName, mat, slot, holoLines, holoLoc, rewards);
             crates.put(id.toLowerCase(), data);
             if (holoLoc != null) {
-                plugin.getHologramHook().createOrUpdate(data);
+                plugin.getHologramManager().createOrUpdate(data);
             }
         }
     }
 
-    public void setCrateHologramLocation(String crateId, Location loc) {
+    public void setCrateHologram(String crateId, Location loc) {
         CrateData crate = getCrate(crateId);
         if (crate == null) return;
         crate.setHologramLocation(loc);
@@ -145,7 +141,7 @@ public class CrateManager {
         } catch (IOException e) {
             e.printStackTrace();
         }
-        plugin.getHologramHook().createOrUpdate(crate);
+        plugin.getHologramManager().createOrUpdate(crate);
     }
 
     private String serializeLocation(Location loc) {
@@ -157,13 +153,13 @@ public class CrateManager {
         if (raw == null || raw.isBlank()) return null;
         String[] parts = raw.split(":");
         if (parts.length < 4) return null;
-        World w = Bukkit.getWorld(parts[0]);
-        if (w == null) return null;
+        World world = Bukkit.getWorld(parts[0]);
+        if (world == null) return null;
         try {
             double x = Double.parseDouble(parts[1]);
             double y = Double.parseDouble(parts[2]);
             double z = Double.parseDouble(parts[3]);
-            return new Location(w, x, y, z);
+            return new Location(world, x, y, z);
         } catch (NumberFormatException e) {
             return null;
         }
@@ -188,16 +184,16 @@ public class CrateManager {
         int next = Math.max(0, map.getOrDefault(key, 0) + amount);
         map.put(key, next);
         saveKeys();
-        Player online = Bukkit.getPlayer(uuid);
+
+        Player p = Bukkit.getPlayer(uuid);
         CrateData crate = getCrate(key);
-        if (online != null && crate != null) {
-            plugin.getHologramHook().updateForPlayer(online, crate);
+        if (p != null && crate != null) {
+            plugin.getHologramManager().updatePlayerLines(p, crate);
         }
     }
 
     public boolean consumeKey(UUID uuid, String crateId) {
-        int current = getKeys(uuid, crateId);
-        if (current <= 0) return false;
+        if (getKeys(uuid, crateId) <= 0) return false;
         addKeys(uuid, crateId, -1);
         return true;
     }
@@ -205,15 +201,16 @@ public class CrateManager {
     public RewardItem rollReward(CrateData crate) {
         List<RewardItem> list = crate.getRewards();
         if (list.isEmpty()) return null;
-        double totalWeight = 0.0;
+
+        double total = 0.0;
         for (RewardItem item : list) {
-            totalWeight += item.getChance();
+            total += item.getChance();
         }
-        double pick = ThreadLocalRandom.current().nextDouble(totalWeight);
-        double cumulative = 0.0;
+        double roll = ThreadLocalRandom.current().nextDouble(total);
+        double current = 0.0;
         for (RewardItem item : list) {
-            cumulative += item.getChance();
-            if (pick <= cumulative) {
+            current += item.getChance();
+            if (roll <= current) {
                 return item;
             }
         }
@@ -222,13 +219,13 @@ public class CrateManager {
 
     public void openMainMenu(Player player) {
         int size = plugin.getConfig().getInt("main-menu-size", 27);
-        String title = plugin.color(plugin.getConfig().getString("main-menu-title", "&8&lNovarisCraft &8- &6Kasalar"));
+        String title = plugin.color(plugin.getConfig().getString("main-menu-title", "&8&lKasalar"));
         Inventory inv = Bukkit.createInventory(null, size, title);
 
         for (CrateData crate : crates.values()) {
             int keys = getKeys(player.getUniqueId(), crate.getId());
             int slot = Math.min(size - 1, Math.max(0, crate.getGuiSlot()));
-            inv.setItem(slot, crate.buildMenuIcon(plugin, keys));
+            inv.setItem(slot, crate.toMenuIcon(plugin, keys));
         }
 
         player.openInventory(inv);
@@ -239,10 +236,10 @@ public class CrateManager {
         String title = plugin.color("&8İçerik: " + crate.getDisplayName());
         Inventory inv = Bukkit.createInventory(null, size, title);
 
-        int idx = 0;
+        int slot = 0;
         for (RewardItem reward : crate.getRewards()) {
-            if (idx >= size) break;
-            inv.setItem(idx++, reward.buildDisplayItem(plugin));
+            if (slot >= size) break;
+            inv.setItem(slot++, reward.toMenuItem(plugin));
         }
 
         player.openInventory(inv);
@@ -251,13 +248,12 @@ public class CrateManager {
     public void giveReward(Player player, RewardItem reward) {
         if (reward == null) return;
         for (String cmd : reward.getCommands()) {
-            String parsed = cmd.replace("%player%", player.getName());
-            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), parsed);
+            Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd.replace("%player%", player.getName()));
         }
-        if (reward.getCommands().isEmpty() || reward.getMaterial() != Material.TRIPWIRE_HOOK) {
-            ItemStack stack = reward.buildGiveItem(plugin);
-            HashMap<Integer, ItemStack> leftover = player.getInventory().addItem(stack);
-            for (ItemStack drop : leftover.values()) {
+        if (reward.getCommands().isEmpty()) {
+            ItemStack item = reward.toRewardItem(plugin);
+            HashMap<Integer, ItemStack> left = player.getInventory().addItem(item);
+            for (ItemStack drop : left.values()) {
                 player.getWorld().dropItemNaturally(player.getLocation(), drop);
             }
         }
