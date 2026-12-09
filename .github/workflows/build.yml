@@ -16,6 +16,18 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
+      - name: Prepare Java sources
+        run: |
+          mkdir -p src/main/java/com/novariscraft/crates
+          find . -type f -name "*.java" ! -path "./target/*" | while read -r file; do
+            cls_name=$(sed -n 's/.*public[[:space:]]\+\(class\|enum\|interface\|record\)[[:space:]]\+\([A-Za-z0-9_]\+\).*/\2/p' "$file" | head -n 1)
+            if [ -n "$cls_name" ]; then
+              cp -f "$file" "src/main/java/com/novariscraft/crates/${cls_name}.java"
+            else
+              cp -f "$file" "src/main/java/com/novariscraft/crates/"
+            fi
+          done
+          ls -la src/main/java/com/novariscraft/crates/
       - name: Build JAR
         run: mvn clean compile package
       - name: Check JAR contents
