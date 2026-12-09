@@ -46,14 +46,17 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
     private static final String TITLE_CRATE_PREFIX = "Editor > ... > Crate: ";
     private static final String TITLE_REWARDS_PREFIX = "Editor > Oduller: ";
     private static final String TITLE_KEY_PREFIX = "Editor > Anahtar: ";
-    private static final String TITLE_PREVIEW_PREFIX = "Onizle: ";
     private static final int KEY_DROP_SLOT = 13;
 
     private File cratesFile;
     private FileConfiguration cratesConfig;
+    private File hologramFile;
+    private FileConfiguration hologramConfig;
+
     private NamespacedKey crateItemKey;
     private NamespacedKey keyIdTag;
     private NamespacedKey holoCrateKey;
+    private NamespacedKey previewMenuKey;
 
     private final Map<String, List<ItemStack>> crateRewards = new LinkedHashMap<>();
     private final Map<String, ItemStack> crateKeyItems = new LinkedHashMap<>();
@@ -80,11 +83,15 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
     public void onEnable() {
         saveDefaultConfig();
         this.cratesFile = new File(getDataFolder(), "crates.yml");
+        this.hologramFile = new File(getDataFolder(), "hologram.yml");
+
         this.crateItemKey = new NamespacedKey(this, "crate_id");
         this.keyIdTag = new NamespacedKey(this, "custom_key_crate_id");
         this.holoCrateKey = new NamespacedKey(this, "holo_crate_id");
+        this.previewMenuKey = new NamespacedKey(this, "preview_menu_crate");
 
         loadCrates();
+        loadOrCreateHologramConfig();
         refreshAllHolograms();
 
         if (getCommand("kasa") != null) {
@@ -99,6 +106,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
     @Override
     public void onDisable() {
         saveCrates();
+        saveHologramConfig();
         removeAllSpawnedHolograms();
         getLogger().info("NovariCrates kapatildi.");
     }
@@ -127,7 +135,88 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         reloadConfig();
         removeAllSpawnedHolograms();
         loadCrates();
+        loadOrCreateHologramConfig();
         refreshAllHolograms();
+    }
+
+    // --- HOLOGRAM.YML YONETIMI ---
+    private void loadOrCreateHologramConfig() {
+        if (!hologramFile.exists()) {
+            try {
+                if (!hologramFile.getParentFile().exists()) {
+                    hologramFile.getParentFile().mkdirs();
+                }
+                hologramFile.createNewFile();
+            } catch (IOException e) {
+                getLogger().severe("hologram.yml olusturulamadi: " + e.getMessage());
+            }
+        }
+        hologramConfig = YamlConfiguration.loadConfiguration(hologramFile);
+        if (!hologramConfig.isSet("defaults.y-offset")) {
+            hologramConfig.set("defaults.y-offset", 1.05);
+        }
+        if (!hologramConfig.isSet("defaults.line-spacing")) {
+            hologramConfig.set("defaults.line-spacing", 0.28);
+        }
+        if (!hologramConfig.isList("defaults.lines")) {
+            hologramConfig.set("defaults.lines", Arrays.asList(
+                    "&3&l%name% KASASI",
+                    "&3Açmak İçin &3&nSağ Tıkla!",
+                    "&3İncelemek İçin &3&nSol Tıkla"
+            ));
+        }
+
+        for (Map.Entry<String, Boolean> entry : crateHologramEnabled.entrySet()) {
+            String key = entry.getKey();
+            String base = "holograms." + key;
+            if (!hologramConfig.isSet(base + ".enabled")) {
+                hologramConfig.set(base + ".enabled", entry.getValue());
+            } else {
+                crateHologramEnabled.put(key, hologramConfig.getBoolean(base + ".enabled", entry.getValue()));
+            }
+            if (!hologramConfig.isSet(base + ".y-offset")) {
+                hologramConfig.set(base + ".y-offset", hologramConfig.getDouble("defaults.y-offset", 1.05));
+            }
+            if (!hologramConfig.isSet(base + ".line-spacing")) {
+                hologramConfig.set(base + ".line-spacing", hologramConfig.getDouble("defaults.line-spacing", 0.28));
+            }
+            if (!hologramConfig.isList(base + ".lines")) {
+                hologramConfig.set(base + ".lines", hologramConfig.getStringList("defaults.lines"));
+            }
+        }
+        saveHologramConfig();
+    }
+
+    private void syncCrateToHologramConfig(String crateId) {
+        if (hologramConfig == null) return;
+        String key = crateId.toLowerCase(Locale.ROOT);
+        String base = "holograms." + key;
+        hologramConfig.set(base + ".enabled", crateHologramEnabled.getOrDefault(key, false));
+        if (!hologramConfig.isSet(base + ".y-offset")) {
+            hologramConfig.set(base + ".y-offset", hologramConfig.getDouble("defaults.y-offset", 1.05));
+        }
+        if (!hologramConfig.isSet(base + ".line-spacing")) {
+            hologramConfig.set(base + ".line-spacing", hologramConfig.getDouble("defaults.line-spacing", 0.28));
+        }
+        if (!hologramConfig.isList(base + ".lines")) {
+            hologramConfig.set(base + ".lines", hologramConfig.getStringList("defaults.lines"));
+        }
+        saveHologramConfig();
+    }
+
+    private void removeCrateFromHologramConfig(String crateId) {
+        if (hologramConfig == null) return;
+        hologramConfig.set("holograms." + crateId.toLowerCase(Locale.ROOT), null);
+        saveHologramConfig();
+    }
+
+    private void saveHologramConfig() {
+        if (hologramConfig == null || hologramFile == null) return;
+        try {
+            hologramConfig.save(hologramFile);
+        } catch (IOException e) {
+            getLogger().severe("hologram.yml kaydedilemedi: " + e.getMessage());
+        }
     }
 
     private void loadCrates() {
@@ -243,15 +332,18 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         }
     }
 
-    private String formatHologramTitle(String crateId) {
+    private String resolveCleanName(String crateId) {
         String key = crateId.toLowerCase(Locale.ROOT);
         String rawName = crateDisplayNames.getOrDefault(key, key.toUpperCase(Locale.ROOT));
         String cleanedName = strip(color(rawName));
         if (cleanedName == null || cleanedName.isBlank()) {
-            cleanedName = key.toUpperCase(Locale.ROOT);
+            return key.toUpperCase(Locale.ROOT);
         }
-        String template = getConfig().getString("hologram.title-format", "&3&l%name% KASASI");
-        return color(template.replace("%name%", cleanedName));
+        return cleanedName;
+    }
+
+    private String formatPreviewTitle(String crateId) {
+        return color("&3" + resolveCleanName(crateId) + " Kasası");
     }
 
     private void spawnHoloLine(World world, Location loc, String text, String crateKey) {
@@ -271,22 +363,43 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         String key = crateId.toLowerCase(Locale.ROOT);
         removeCrateHologram(key);
 
-        if (!crateHologramEnabled.getOrDefault(key, false)) return;
+        if (hologramConfig == null) {
+            loadOrCreateHologramConfig();
+        }
+        String base = "holograms." + key;
+        boolean enabled = hologramConfig.getBoolean(base + ".enabled", crateHologramEnabled.getOrDefault(key, false));
+        if (!enabled) return;
+
         Location blockLoc = crateBlocks.get(key);
         if (blockLoc == null || blockLoc.getWorld() == null) return;
 
+        double yOffset = hologramConfig.getDouble(base + ".y-offset", hologramConfig.getDouble("defaults.y-offset", 1.05));
+        double spacing = hologramConfig.getDouble(base + ".line-spacing", hologramConfig.getDouble("defaults.line-spacing", 0.28));
+        List<String> lines = hologramConfig.getStringList(base + ".lines");
+        if (lines.isEmpty()) {
+            lines = hologramConfig.getStringList("defaults.lines");
+        }
+        if (lines.isEmpty()) {
+            lines = Arrays.asList(
+                    "&3&l%name% KASASI",
+                    "&3Açmak İçin &3&nSağ Tıkla!",
+                    "&3İncelemek İçin &3&nSol Tıkla"
+            );
+        }
+
+        String cleanName = resolveCleanName(key);
         World world = blockLoc.getWorld();
         double baseX = blockLoc.getBlockX() + 0.5;
-        double baseY = blockLoc.getBlockY() + 1.05;
+        double bottomY = blockLoc.getBlockY() + yOffset;
         double baseZ = blockLoc.getBlockZ() + 0.5;
 
-        String line1 = color(getConfig().getString("hologram.line-2", "&3Açmak İçin &3&nSağ Tıkla!"));
-        String line2 = color(getConfig().getString("hologram.line-3", "&3İncelemek İçin &3&nSol Tıkla"));
-        String line3 = formatHologramTitle(key);
-
-        spawnHoloLine(world, new Location(world, baseX, baseY, baseZ), line2, key);
-        spawnHoloLine(world, new Location(world, baseX, baseY + 0.28, baseZ), line1, key);
-        spawnHoloLine(world, new Location(world, baseX, baseY + 0.58, baseZ), line3, key);
+        int total = lines.size();
+        for (int i = 0; i < total; i++) {
+            // 0. satir en ustte olacak sekilde yukaridan asagi dizilir
+            double y = bottomY + ((total - 1 - i) * spacing);
+            String formatted = color(lines.get(i).replace("%name%", cleanName));
+            spawnHoloLine(world, new Location(world, baseX, y, baseZ), formatted, key);
+        }
     }
 
     private void refreshAllHolograms() {
@@ -313,6 +426,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         cratePreviewMenu.put(key, "default_rewards_preview");
         crateRewards.put(key, new ArrayList<>());
         saveCrates();
+        syncCrateToHologramConfig(key);
         return true;
     }
 
@@ -323,6 +437,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             return false;
         }
         removeCrateHologram(oldKey);
+        removeCrateFromHologramConfig(oldKey);
 
         List<ItemStack> rewards = crateRewards.remove(oldKey);
         ItemStack keyItem = crateKeyItems.remove(oldKey);
@@ -348,6 +463,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         cratePreviewMenu.put(newKey, pm != null ? pm : "default_rewards_preview");
         if (bl != null) crateBlocks.put(newKey, bl);
         saveCrates();
+        syncCrateToHologramConfig(newKey);
         refreshCrateHologram(newKey);
         return true;
     }
@@ -356,6 +472,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
         String key = name.toLowerCase(Locale.ROOT);
         if (!crateRewards.containsKey(key)) return false;
         removeCrateHologram(key);
+        removeCrateFromHologramConfig(key);
         crateRewards.remove(key);
         crateKeyItems.remove(key);
         crateIcons.remove(key);
@@ -388,6 +505,17 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             stack.setItemMeta(meta);
         }
         return stack;
+    }
+
+    private ItemStack makeGlassPane(String crateId) {
+        ItemStack pane = new ItemStack(Material.GRAY_STAINED_GLASS_PANE);
+        ItemMeta meta = pane.getItemMeta();
+        if (meta != null) {
+            meta.setDisplayName(" ");
+            meta.getPersistentDataContainer().set(previewMenuKey, PersistentDataType.STRING, crateId.toLowerCase(Locale.ROOT));
+            pane.setItemMeta(meta);
+        }
+        return pane;
     }
 
     private ItemStack buildCrateItem(String crateName, int amount) {
@@ -604,8 +732,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
                 "&6Right-Click: &eRemove menu."));
 
         inv.setItem(28, makeButton(Material.NETHER_STAR, "&eHologram",
-                "&7By clicking here you will be able to",
-                "&7configure the hologram above this crate.",
+                "&7hologram.yml uzerinden yonetilir.",
                 "&7Durum: " + (crateHologramEnabled.getOrDefault(key, false) ? "&aAktif" : "&cKapali"),
                 "&6Left-Click: &eAc/Kapat &7| &6Right-Click: &eYenile."));
         inv.setItem(29, makeButton(Material.BOOK, "&eOthers",
@@ -671,12 +798,29 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
 
     private void openPreviewGui(Player player, String crateName) {
         String key = crateName.toLowerCase(Locale.ROOT);
-        Inventory inv = Bukkit.createInventory(null, 54, TITLE_PREVIEW_PREFIX + key);
+        Inventory inv = Bukkit.createInventory(null, 54, formatPreviewTitle(key));
+        ItemStack glass = makeGlassPane(key);
+
+        for (int i = 0; i < 9; i++) {
+            inv.setItem(i, glass);
+        }
+        for (int i = 45; i < 54; i++) {
+            inv.setItem(i, glass);
+        }
+
         List<ItemStack> rewards = getRewards(key);
-        for (int i = 0; i < Math.min(rewards.size(), 54); i++) {
-            inv.setItem(i, rewards.get(i).clone());
+        int rewardIndex = 0;
+        for (int slot = 9; slot < 45 && rewardIndex < rewards.size(); slot++) {
+            inv.setItem(slot, rewards.get(rewardIndex++).clone());
         }
         player.openInventory(inv);
+    }
+
+    private boolean isPreviewInventory(Inventory inv) {
+        if (inv == null || inv.getSize() != 54) return false;
+        ItemStack first = inv.getItem(0);
+        if (first == null || !first.hasItemMeta()) return false;
+        return first.getItemMeta().getPersistentDataContainer().has(previewMenuKey, PersistentDataType.STRING);
     }
 
     private void saveRewardsFromGui(String crateName, Inventory inv) {
@@ -1115,12 +1259,14 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
                 openSingleCrateEditor(player, crateId);
             } else if (slot == 28) {
                 if (event.getClick().isRightClick()) {
+                    loadOrCreateHologramConfig();
                     refreshCrateHologram(crateId);
-                    player.sendMessage(color("&a" + crateId + " &7hologrami yenilendi."));
+                    player.sendMessage(color("&a" + crateId + " &7hologrami hologram.yml uzerinden yenilendi."));
                 } else {
                     boolean nextHolo = !crateHologramEnabled.getOrDefault(crateId, false);
                     crateHologramEnabled.put(crateId, nextHolo);
                     saveCrates();
+                    syncCrateToHologramConfig(crateId);
                     refreshCrateHologram(crateId);
                     player.sendMessage(color("&a" + crateId + " &7hologrami: " + (nextHolo ? "&aAktif" : "&cKapali")));
                 }
@@ -1172,7 +1318,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
             return;
         }
 
-        if (title.startsWith(TITLE_PREVIEW_PREFIX)) {
+        if (isPreviewInventory(event.getView().getTopInventory())) {
             event.setCancelled(true);
         }
     }
@@ -1226,6 +1372,7 @@ public class NovariCratesPlugin extends JavaPlugin implements Listener, TabCompl
                 Block clicked = event.getClickedBlock();
                 crateBlocks.put(attachCrate, clicked.getLocation());
                 saveCrates();
+                syncCrateToHologramConfig(attachCrate);
                 refreshCrateHologram(attachCrate);
                 player.sendMessage(color("&a" + attachCrate + " &7kasasi secilen bloga baglandi ve hologrami olusturuldu!"));
                 return;
