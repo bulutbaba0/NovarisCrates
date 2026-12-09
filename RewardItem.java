@@ -49,32 +49,27 @@ public class RewardItem {
         return commands;
     }
 
-    public ItemStack buildDisplayItem(NovariCratesPlugin plugin) {
-        ItemStack item = new ItemStack(material, Math.min(64, amount));
-        ItemMeta meta = item.getItemMeta();
+    public ItemStack toMenuItem(NovariCratesPlugin plugin) {
+        ItemStack stack = new ItemStack(material, Math.min(64, amount));
+        ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             meta.setDisplayName(plugin.color(displayName));
             List<String> lore = new ArrayList<>();
             lore.add(plugin.color("&7Adet: &e" + amount));
             lore.add(plugin.color("&7Şans: &a%" + chance));
-            if (!commands.isEmpty()) {
-                lore.add(plugin.color("&7Tür: &dKomut / Ödül"));
-            } else {
-                lore.add(plugin.color("&7Tür: &bEşya"));
-            }
             meta.setLore(lore);
-            item.setItemMeta(meta);
+            stack.setItemMeta(meta);
         }
-        return item;
+        return stack;
     }
 
-    public ItemStack buildGiveItem(NovariCratesPlugin plugin) {
-        ItemStack item = new ItemStack(material, Math.min(64, amount));
-        ItemMeta meta = item.getItemMeta();
+    public ItemStack toRewardItem(NovariCratesPlugin plugin) {
+        ItemStack stack = new ItemStack(material, Math.min(64, amount));
+        ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             meta.setDisplayName(plugin.color(displayName));
-            item.setItemMeta(meta);
+            stack.setItemMeta(meta);
         }
-        return item;
+        return stack;
     }
 }
