@@ -41,7 +41,7 @@ public class CrateCommand implements CommandExecutor, TabCompleter {
             }
             plugin.reloadConfig();
             plugin.getCrateManager().loadAll();
-            sender.sendMessage(plugin.getPrefix() + "&aKasalar ve hologramlar yeniden yüklendi.");
+            sender.sendMessage(plugin.getPrefix() + "&aKasalar ve hologramlar yenilendi.");
             return true;
         }
 
@@ -60,12 +60,12 @@ public class CrateCommand implements CommandExecutor, TabCompleter {
             }
             CrateData crate = plugin.getCrateManager().getCrate(args[1]);
             if (crate == null) {
-                sender.sendMessage(plugin.getPrefix() + "&cBöyle bir kasa bulunamadı.");
+                sender.sendMessage(plugin.getPrefix() + "&cKasa bulunamadı.");
                 return true;
             }
             Location loc = player.getLocation().clone().add(0, 1.5, 0);
-            plugin.getCrateManager().setCrateHologramLocation(crate.getId(), loc);
-            sender.sendMessage(plugin.getPrefix() + "&a" + crate.getId() + " &7kasası için hologram ayarlandı.");
+            plugin.getCrateManager().setCrateHologram(crate.getId(), loc);
+            sender.sendMessage(plugin.getPrefix() + "&a" + crate.getId() + " &7kasasının hologramı ayarlandı.");
             return true;
         }
 
@@ -92,7 +92,7 @@ public class CrateCommand implements CommandExecutor, TabCompleter {
             try {
                 amount = Integer.parseInt(args[3]);
             } catch (NumberFormatException e) {
-                sender.sendMessage(plugin.getPrefix() + "&cGeçerli bir sayı gir.");
+                sender.sendMessage(plugin.getPrefix() + "&cGeçerli sayı gir.");
                 return true;
             }
             if (amount <= 0) {
@@ -100,7 +100,7 @@ public class CrateCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
             plugin.getCrateManager().addKeys(target.getUniqueId(), crate.getId(), amount);
-            sender.sendMessage(plugin.getPrefix() + "&e" + target.getName() + " &7oyuncusuna &a" + amount + "x " + plugin.color(crate.getDisplayName()) + " &7anahtarı verildi.");
+            sender.sendMessage(plugin.getPrefix() + "&e" + target.getName() + " &7oyuncusuna &a" + amount + "x " + crate.getId() + " &7anahtarı verildi.");
             target.sendMessage(plugin.getPrefix() + "&a" + amount + "x " + plugin.color(crate.getDisplayName()) + " &7anahtarı kazandın!");
             return true;
         }
@@ -120,11 +120,11 @@ public class CrateCommand implements CommandExecutor, TabCompleter {
                 return true;
             }
             if (!plugin.getCrateManager().consumeKey(player.getUniqueId(), crate.getId())) {
-                sender.sendMessage(plugin.getPrefix() + "&cBu kasa için anahtarın yok.");
+                sender.sendMessage(plugin.getPrefix() + "&cAnahtarın yok.");
                 return true;
             }
-            RewardItem won = plugin.getCrateManager().rollReward(crate);
-            plugin.getCrateManager().giveReward(player, won);
+            RewardItem reward = plugin.getCrateManager().rollReward(crate);
+            plugin.getCrateManager().giveReward(player, reward);
             return true;
         }
 
