@@ -16,11 +16,6 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
-      - name: Collect Java sources into Maven structure
-        run: |
-          mkdir -p src/main/java/com/novariscraft/crates
-          find . -name "*.java" ! -path "./src/main/java/com/novariscraft/crates/*" ! -path "./target/*" -exec cp -f {} src/main/java/com/novariscraft/crates/ \;
-          ls -la src/main/java/com/novariscraft/crates/
       - name: Build JAR
         run: mvn clean compile package
       - name: Check JAR contents
